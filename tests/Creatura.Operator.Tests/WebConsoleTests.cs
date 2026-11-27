@@ -206,6 +206,7 @@ public class WebConsoleTests
     /// built: the owner held it until the paid runs give it rows.)
     /// </summary>
     [PageFact]
+    [Trait("Category", "Browser")]
     public async Task U5_ThePageShowsTheFleetAndARunInOrderWithTheNetworkOff()
     {
         var (dir, replay) = await Runs();
@@ -381,6 +382,7 @@ public class WebConsoleTests
 
     /// <summary>In the browser: no owner key, the composer says where offers are made; with one, a file attached by the paperclip goes with the goal.</summary>
     [PageFact]
+    [Trait("Category", "Browser")]
     public async Task ThePageAttachesAFileOrSaysWhereOffersAreMade()
     {
         await using var browser = await WebBrowser.LaunchAsync();
