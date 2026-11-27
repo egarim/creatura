@@ -60,7 +60,8 @@ public static class RawIdentifier
             {
                 foreach (var path in new[] { "/etc/machine-id", "/var/lib/dbus/machine-id" })
                 {
-                    if (File.Exists(path)) return File.ReadAllText(path).Trim();
+                    var id = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+                    if (id.Length > 0) return id; // an empty file (a container) is no identifier, as the platform source reads it
                 }
                 return null;
             }
