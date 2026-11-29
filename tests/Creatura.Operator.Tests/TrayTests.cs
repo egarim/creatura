@@ -250,7 +250,7 @@ public class TrayTests
             Assert.Equal(2, pages.Shown.Count);
 
             // It listens on the loopback only: not on this machine's other addresses.
-            var others = (await Dns.GetHostAddressesAsync(Dns.GetHostName())).Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
+            var others = await OtherAddressesAsync(() => Dns.GetHostAddressesAsync(Dns.GetHostName()));
             foreach (var address in others)
             {
                 using var client = new TcpClient();
@@ -261,6 +261,36 @@ public class TrayTests
         {
             home.Delete(true);
         }
+    }
+
+    /// <summary>This machine's IPv4 addresses other than the loopback; a machine whose name does not resolve has none.</summary>
+    static async Task<List<IPAddress>> OtherAddressesAsync(Func<Task<IPAddress[]>> lookup)
+    {
+        IPAddress[] all;
+        try
+        {
+            all = await lookup();
+        }
+        catch (SocketException)
+        {
+            return [];
+        }
+        return all.Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a)).ToList();
+    }
+
+    [Fact]
+    public async Task T1_AMachineWhoseNameDoesNotResolveHasNoOtherAddress()
+    {
+        var others = await OtherAddressesAsync(() => throw new SocketException((int)SocketError.HostNotFound));
+        Assert.Empty(others);
+    }
+
+    [Fact]
+    public async Task T1_OtherAddressesLeaveOutTheLoopbackAndIPv6()
+    {
+        var lan = IPAddress.Parse("192.0.2.7");
+        var others = await OtherAddressesAsync(() => Task.FromResult(new[] { IPAddress.Loopback, IPAddress.IPv6Loopback, IPAddress.Parse("2001:db8::1"), lan }));
+        Assert.Equal([lan], others);
     }
 
     [Fact]
