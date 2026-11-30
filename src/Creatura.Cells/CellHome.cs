@@ -10,6 +10,7 @@ public sealed record VesselStay(string VesselId, string KeyFingerprint, DateTime
 /// Where a creatura's cell files live on this vessel, by default <c>~/.creatura</c>:
 /// <code>
 /// owner/owner.key          the owner's private key (owner-only)    owner/vessel.salt    the salt vessel ids are hashed with
+/// owner/teammates.txt      teammates' owner PUBLIC keys this home trusts too (owner-only)
 /// cells/&lt;vessel&gt;/&lt;creatura&gt;.key                 the cell's private key on that vessel (owner-only)
 /// cells/&lt;vessel&gt;/&lt;creatura&gt;.endorsement.json    the owner's endorsement of that key
 /// records/&lt;creatura&gt;.json                        the creatura's <see cref="AgentRecord"/> (its id, its vessel history)
@@ -99,6 +100,42 @@ public sealed class CellHome
 
     /// <summary>Where this home keeps the ciphertext of files it fetched, by hash.</summary>
     public string FilesDirectory => Path.Combine(Root, "files");
+
+    /// <summary>
+    /// The teammates' owner public keys this home trusts besides its own owner's: owner-only, one per line, the form
+    /// <c>creatura cell owner-key --out</c> writes (<see cref="OwnerPublicKeys"/>). Public keys only; never a private one.
+    /// </summary>
+    public string TeammatesPath => Path.Combine(OwnerDirectory, "teammates.txt");
+
+    /// <summary>The teammates' owner keys this home trusts; none when it trusts no teammate.</summary>
+    public IReadOnlyList<string> LoadTeammates() => File.Exists(TeammatesPath) ? OwnerPublicKeys.Read(TeammatesPath) : [];
+
+    /// <summary>
+    /// Trusts a teammate's owner key from now on, across restarts: added to <see cref="TeammatesPath"/>. Returns false
+    /// when the home already trusted it (its own owner's key included). Throws when it is not a P-256 public key.
+    /// </summary>
+    public bool TrustTeammate(string ownerPublicKey)
+    {
+        var key = ownerPublicKey.Trim();
+        if (!OwnerPublicKeys.IsPublicKey(key)) throw new ArgumentException("not an ECDSA P-256 owner public key", nameof(ownerPublicKey));
+        using (var owner = LoadOwner()) if (owner?.PublicKey == key) return false;
+        var teammates = LoadTeammates();
+        if (teammates.Contains(key, StringComparer.Ordinal)) return false;
+        OwnerOnly.CreateDirectory(Root);
+        OwnerOnly.CreateDirectory(OwnerDirectory);
+        OwnerOnly.Replace(TeammatesPath, OwnerPublicKeys.Render([.. teammates, key]));
+        return true;
+    }
+
+    /// <summary>
+    /// The owner keys a ledger of this home trusts: its own owner's (when it holds the key), the owner who endorsed
+    /// <paramref name="cell"/> (a joined vessel has no owner key of its own), and every teammate's, each once.
+    /// </summary>
+    public IReadOnlyList<string> TrustedOwners(LocalCell? cell = null)
+    {
+        using var owner = LoadOwner();
+        return new[] { owner?.PublicKey, cell?.Identity.Endorsement?.OwnerPublicKey }.OfType<string>().Concat(LoadTeammates()).Distinct(StringComparer.Ordinal).ToList();
+    }
 
     /// <summary>The owner key, or null when this home has none (a vessel the owner endorses from elsewhere).</summary>
     public OwnerKey? LoadOwner() => File.Exists(OwnerKeyPath) ? OwnerKey.Load(OwnerKeyPath) : null;

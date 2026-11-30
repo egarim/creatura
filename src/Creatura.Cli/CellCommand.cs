@@ -233,8 +233,8 @@ public static class CellCommand
             : [];
 
     /// <summary>
-    /// The ledger read without opening a cell (nothing created, nothing written): trusting this home's owner key and the
-    /// owners named in the endorsements its cells hold. Empty when the home has no ledger yet.
+    /// The ledger read without opening a cell (nothing created, nothing written): trusting this home's owner key, the
+    /// owners named in the endorsements its cells hold, and the teammates' owner keys it trusts. Empty when the home has no ledger yet.
     /// </summary>
     private static WorkLedger ReadLedger(Context c)
     {
@@ -255,6 +255,7 @@ public static class CellCommand
             }
         }
 
+        trusted.AddRange(c.Home.LoadTeammates());
         var ledger = new WorkLedger(trusted.Distinct());
         c.Home.ApplyRevocations(ledger);
         Report(c, LedgerStores.LoadInto(c.Home, c.Home.Ledger, ledger));
@@ -707,7 +708,7 @@ public static class CellCommand
             return 1;
         }
 
-        // Trusts the home's owner key and the owner who endorsed this cell: a joined vessel has no owner key of its own.
+        // Trusts the home's owner key, the owner who endorsed this cell (a joined vessel has no owner key of its own) and the teammates'.
         using var cell = c.Home.OpenCell(c.Source, Position(c), c.Creatura);
         var (ledger, _) = OpenLedger(c, cell);
 
@@ -914,9 +915,7 @@ public static class CellCommand
 
     private static (WorkLedger Ledger, ILedgerStore Store) OpenLedger(Context c, LocalCell cell)
     {
-        using var owner = c.Home.LoadOwner();
-        var trusted = new[] { owner?.PublicKey, cell.Identity.Endorsement?.OwnerPublicKey }.OfType<string>().Distinct();
-        var ledger = new WorkLedger(trusted);
+        var ledger = new WorkLedger(c.Home.TrustedOwners(cell));
         c.Home.ApplyRevocations(ledger);
         var store = c.Home.Ledger;
         Report(c, LedgerStores.LoadInto(c.Home, store, ledger));
