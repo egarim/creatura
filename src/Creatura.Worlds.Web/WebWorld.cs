@@ -311,7 +311,7 @@ public sealed class WebWorld : ITickedWorld, IAsyncDisposable
                     await route.FulfillAsync(new RouteFulfillOptions { Status = barrier.Status is >= 400 ? barrier.Status : 500, ContentType = "application/json", Body = """{"error":"injected failure"}""" }).ConfigureAwait(false);
                     break;
                 case UxBarrierKind.Slow:
-                    await Task.Delay(barrier.DelayMs).ConfigureAwait(false);
+                    await SlowBarrier.For(barrier, IBarrierClock.System).PassAsync().ConfigureAwait(false);
                     await route.FallbackAsync().ConfigureAwait(false);
                     break;
             }
