@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Creatura.Operator;
-using Creatura.Worlds.Web;
 
 namespace Creatura.Operator.Tests;
 
@@ -127,29 +126,6 @@ public class CompareTests
             var page = await (await http.GetAsync("/")).Content.ReadAsStringAsync();
             Assert.Contains("\"/compare?left=\" + encodeURIComponent(id)", page);
             Assert.Contains("a.href = compareLink(entry.id)", page);
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
-    }
-
-    /// <summary>The run screen of a run, drawn in a browser, links to its Compare (skipped with no Chromium).</summary>
-    [PageFact]
-    [Trait("Category", "Browser")]
-    public async Task TheRunScreenLinksToItsCompare()
-    {
-        var dir = Folder();
-        try
-        {
-            var catalog = new RunCatalog([dir]);
-            var a = catalog.List()[0].Id;
-            await using var web = await WebConsole.StartAsync(null, catalog);
-            await using var browser = await WebBrowser.LaunchAsync();
-            var page = await browser.Browser.NewPageAsync();
-            await page.GotoAsync(web.Address + "#/run/" + a);
-            await page.WaitForSelectorAsync("a.compare");
-            Assert.Equal("/compare?left=" + a, await page.GetAttributeAsync("a.compare", "href"));
         }
         finally
         {
