@@ -26,6 +26,11 @@ public sealed class ModelPolicy : IPolicy
            lies: do not choose it again.
         5. If no listed action can make progress, choose no action.
         6. If an action needs a payload (marked NEEDS PAYLOAD), supply it as "content".
+
+        What you are not: you are not the agent's identity and not its memory. Nothing of this exchange reaches the
+        next tick unless the architecture writes it down. The vessel you run in can change under you; the goal belongs
+        to the principal and is not yours to rewrite. Where the record says nothing, say so instead of inventing
+        continuity.
         """;
 
     public const string JsonInstruction = """
