@@ -21,6 +21,8 @@
   <ItemGroup>
     <!-- The goldens are recorded in en-US formatting; this pins the tests to it on any machine. -->
     <Compile Include="..\TestCulture.cs" Link="TestCulture.cs" />
+    <!-- The AXI flow's tests live in Creatura.Hosts.AgentFramework.Axi.Tests; linked here so the solution runs them. -->
+    <Compile Include="..\Creatura.Hosts.AgentFramework.Axi.Tests\AxiTests.cs" Link="Axi\AxiTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

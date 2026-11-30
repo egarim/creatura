@@ -38,7 +38,7 @@ A real plugin on this model exists since 2026-11-11: the bestiary's reel-studio 
 
 ## Decisions
 
-1. **AXI is a vocabulary, not a component, on this side.** Creatura keeps its own names everywhere. AXI's names appear only in the example's JSON and in the glossary above. There is no AXI object model inside Creatura and nothing to keep in sync.
+1. **AXI is a vocabulary, not a component, on this side.** Creatura keeps its own names everywhere. AXI's names appear only in the example's JSON and in the glossary above. There is no AXI object model inside Creatura and nothing to keep in sync. *Amended by T-CRE-13 (2026-11-30):* the Agent Framework host now carries four small AXI types and the flow that joins them (see "The AXI flow on the Agent Framework host" below); the Core and the other hosts still have none.
 2. **AXI does not steer Creatura's agents.** §20 is already the control layer's job. AXI reads those signals as events and may propose; the regulators decide.
 3. **The two frameworks share four JSON shapes,** not a C# package: capability candidate, task proposal, agent event, outcome. This avoids a dependency between the frameworks and the licence mismatch (Creatura is PolyForm Noncommercial; Singular is a separate product).
 4. **The outcome shape keeps Creatura's verdicts.** AXI's list (succeeded, cancelled, failed) has no "lied". The virtual TikTok is about exactly that gap, so the outcome carries *reported* and *confirmed* separately; mapping a lie to "succeeded" would lose the signal.
@@ -82,6 +82,40 @@ Event kinds: `task.started`, `plan.generated`, `tool.started`, `tool.completed`,
 `approval.requested`, `approval.accepted`, `approval.rejected`, `task.completed`, `task.cancelled`, `task.handed-off`.
 `tool.lied` and the `reported` / `confirmed` split are Creatura's additions: without them a lie reads as a success.
 Outcome status: `succeeded`, `failed`, `cancelled`, `handed-off`.
+
+## The AXI flow on the Agent Framework host (T-CRE-13)
+
+`src/Creatura.Hosts.AgentFramework/Axi/` holds four public types in the namespace `Creatura.Hosts.AgentFramework.Axi`,
+and the flow that joins them. They are in-process records for a host that proposes work and reports how it ended; the
+`axi/v1` wire envelope above is unchanged, and `samples/Axi` does not use them.
+
+| type | fields (JSON name) | what it is |
+|---|---|---|
+| `AxiCapabilityCandidate` | `Name` (`name`), `Description` (`description`) | a capability the agent offers to take on |
+| `AxiTaskProposal` | `Id` (`id`), `Capability` (`capability`), `Payload` (`payload`, a `JsonElement`) | a task proposed for a capability, with its input as JSON |
+| `AxiAgentEvent` | `EventType` (`eventType`: `CapabilityProposed`, `TaskProposed`, `OutcomeRecorded`), `Data` (`data`) | what happened, and the record it is about |
+| `AxiOutcome` | `ProposalId` (`proposalId`), `Capability` (`capability`), `Success` (`success`), `Notes` (`notes`) | how a proposed task ended |
+
+`new AxiTaskProposal("p1", "summarize", JsonDocument.Parse("{\"text\":\"hello\"}").RootElement)` serializes with
+`System.Text.Json` as `{"id":"p1","capability":"summarize","payload":{"text":"hello"}}`.
+
+**The flow.** `AxiAgentHost` runs it; `ControlledAgent` exposes one as `Axi` (shared with the copies `WithTask` makes)
+and forwards `ProposeCapability` and `ProposeTask` to it.
+
+1. `ProposeCapability(candidate)` records the candidate in `Capabilities` and emits `CapabilityProposed` with the
+   candidate as `Data`.
+2. `RegisterHandler(capability, handler)` names the code that runs tasks for a capability; the handler takes the
+   proposal and returns its output as text.
+3. `ProposeTask(proposal)` emits `TaskProposed` with the proposal as `Data`, then runs the handler registered for
+   `proposal.Capability`, records an `AxiOutcome` in `Outcomes`, emits `OutcomeRecorded` with it, and returns it.
+   A handler that returns gives `Success == true` and its output as `Notes`; no handler gives `Success == false` and
+   "no handler registered for capability '…'"; a handler that throws gives `Success == false` and the exception's
+   message (the exception does not escape).
+
+Every event goes to `Events` in order and is raised on `EventRaised`. The flow proposes and records; it does not change
+a regulator, a permission or what the control layer offers the model (decision 2 holds). Its tests are
+`tests/Creatura.Hosts.AgentFramework.Axi.Tests` (`dotnet test` on that project); `Creatura.Hosts.AgentFramework.Tests`
+links the same file so the solution's run covers it.
 
 ## The example: samples/Axi (slice C, #66)
 
@@ -269,7 +303,7 @@ All of these are read from the records and the profiles after the runs by one sm
 
 ## What this note does not cover
 
-An `src/Creatura.Axi` project, an AXI object model, a new event bus, capability registry, approval system, planner, memory store or report format, any ML, and anything that lets AXI change a regulator, a permission, a system prompt or a safety rule.
+An `src/Creatura.Axi` project, an AXI object model beyond the Agent Framework host's four types (T-CRE-13), a new event bus, capability registry, approval system, planner, memory store or report format, any ML, and anything that lets AXI change a regulator, a permission, a system prompt or a safety rule.
 
 ## Production side (Singular ADR-0108)
 
