@@ -138,6 +138,13 @@ public sealed class OwnerKey : IDisposable
         return unsigned with { Signature = _key.Sign(unsigned.SignedBytes()) };
     }
 
+    /// <summary>Signs a team coding run (docs/design-team.md): the claim as given, with this owner's public key.</summary>
+    public TeamRunClaim SignTeamRun(TeamRunClaim claim)
+    {
+        var unsigned = claim with { IssuedAt = claim.IssuedAt.ToUniversalTime(), OwnerPublicKey = PublicKey, Signature = "" };
+        return unsigned with { Signature = _key.Sign(unsigned.SignedBytes()) };
+    }
+
     /// <summary>Signs taking an offer back.</summary>
     public GoalWithdrawal Withdraw(string offerId, DateTimeOffset at)
     {

@@ -213,6 +213,13 @@ public sealed class WorkLedger
                     if (reputation.Cell == entry.Cell) return "a cell rating itself";
                     if (Entries.Any(e => e.Cell == entry.Cell && e.Kind == EntryKind.Claim)) return "a reputation written by a cell that holds a claim: a worker never rates";
                     break;
+                case EntryKind.TeamRun:
+                    // Owner-signed inside, like a reputation; the fields Vivarium filters on must be the signed claim's.
+                    var run = entry.Body<TeamRunPayload>();
+                    if (!_owners.Contains(run.Claim.OwnerPublicKey)) return "a team run from an owner this ledger does not trust";
+                    if (checkSignatures && !run.Claim.Verify()) return "a team run whose owner signature does not verify";
+                    if (!run.MatchesClaim()) return "a team run whose fields are not its signed claim's";
+                    break;
                 default: return "an unknown kind";
             }
         }

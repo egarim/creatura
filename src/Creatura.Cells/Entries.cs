@@ -40,6 +40,9 @@ public enum EntryKind
 
     /// <summary>A cell's reputation after a shared job, computed and signed by the experiment's owner inside the entry (docs/design-ratings.md, R2).</summary>
     Reputation,
+
+    /// <summary>A team coding run (<c>team.run</c>): task, run, agent, baseline hash and status, signed by the owner inside the entry (docs/design-team.md).</summary>
+    TeamRun,
 }
 
 /// <summary>A payload of one entry kind. The kind is the type's, so a payload cannot be filed under another.</summary>
