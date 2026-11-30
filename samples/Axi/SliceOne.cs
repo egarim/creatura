@@ -1,140 +1,170 @@
-// AXI slice 1 (T-CRE-12, docs/design-axi.md "Slice 1: a task proposal against the Singular sample app"): one task
-// proposal, as a JSON file, against the Singular sample app's one capability candidate, run by Creatura's control layer
-// on Microsoft Agent Framework (the AgentFrameworkHost), offline. The run writes the AXI agent events (JSON lines) and
-// one outcome (JSON) under samples/Axi/runs/latest, or under --out.
+// AXI slice 1 (T-CRE-12, docs/design-axi.md "Slice 1 against a Singular sample app"): the Singular sample app offers a
+// capability candidate; AxiSlice1Runner proposes a task for it; the Application Framework host side (AgentFrameworkHost)
+// runs the task with Creatura's control layer on Microsoft Agent Framework, offline, and publishes one `task.proposed`
+// and one `task.outcome` agent event per candidate. Four JSON shapes go over the line: capability candidate, task
+// proposal, agent event, outcome.
 //
-//   dotnet run --project samples/Axi -- --proposal samples/Axi/inputs/task-proposal.json [--out <dir>]
+//   dotnet run --project samples/Axi -- --slice1 [--agent agent-1] [--out <dir>]
 //
-// Exit codes: 0 accepted and a result produced; 1 rejected or no result; 2 the input is missing or invalid.
+// Exit codes: 0 every outcome accepted ("Slice 1 complete"); 1 an outcome was rejected; 2 a bad argument.
+// Offline only: no network, no file input; the one input is the command line, and the host accepts a task only for a
+// candidate the app offered to the host's own agent.
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Creatura.Hosts.AgentFramework;
 
 namespace Creatura.AxiSlice;
 
-/// <summary>The JSON shapes of slice 1, and the options every read and write uses.</summary>
+/// <summary>The JSON options every slice 1 read and write uses: camelCase, strict on read.</summary>
 public static class AxiJson
 {
-    public const string SchemaVersion = "axi-slice1/v1";
+    /// <summary>The ISO-8601 form every timestamp is written in: UTC, milliseconds, <c>Z</c>.</summary>
+    public const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
 
     public static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        // A message is read whole or not at all: no unknown keys, no missing required key, no null where none is allowed.
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        MaxDepth = 8,
+        Converters = { new TimestampConverter() },
+    };
+
+    /// <summary>The four message types of slice 1, by the name their fixtures use.</summary>
+    public static readonly IReadOnlyDictionary<string, Type> MessageTypes = new Dictionary<string, Type>(StringComparer.Ordinal)
+    {
+        ["capability-candidate"] = typeof(CapabilityCandidate),
+        ["task-proposal"] = typeof(TaskProposal),
+        ["agent-event"] = typeof(AgentEvent),
+        ["outcome"] = typeof(Outcome),
     };
 
     /// <summary>One line: no indentation (agent-events.jsonl).</summary>
     public static string Line<T>(T value) => JsonSerializer.Serialize(value, Options);
 
-    public static T? Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options);
-}
+    public static string Line(object value, Type type) => JsonSerializer.Serialize(value, type, Options);
 
-/// <summary>What the Singular app offers an agent: a capability, by id, in a schema version.</summary>
-public sealed record CapabilityCandidate(string CandidateId, string Capability, string SchemaVersion)
-{
-    public string Type { get; init; } = "capability-candidate";
+    /// <summary>Reads one message; throws <see cref="JsonException"/> when it is not one (naming the field).</summary>
+    public static T Read<T>(string json) where T : IAxiMessage => (T)Read(json, typeof(T));
 
-    public IReadOnlyList<string> Operations { get; init; } = [];
-}
-
-/// <summary>The arithmetic task a proposal carries.</summary>
-public sealed record ArithmeticTask(string Operation, decimal A, decimal B);
-
-/// <summary>A task proposal: which capability, and the task to run with it.</summary>
-public sealed record TaskProposal(string Type, string ProposalId, string Capability, ArithmeticTask Task);
-
-/// <summary>One AXI agent event, as the host publishes it.</summary>
-public sealed record AgentEvent(int Sequence, string EventType, string ProposalId, string? Capability = null, string? CandidateId = null, string? Detail = null)
-{
-    public string Type { get; init; } = "agent-event";
-}
-
-/// <summary>The outcome of one proposal: accepted or rejected, and the result when there is one.</summary>
-public sealed record Outcome(string OutcomeId, string ProposalId, string Status, decimal? Result)
-{
-    public string Type { get; init; } = "outcome";
-
-    public string? Capability { get; init; }
-
-    public string? CandidateId { get; init; }
-
-    public bool GoalReached { get; init; }
-
-    public string? Reason { get; init; }
-}
-
-/// <summary>Checks a task proposal's JSON field by field, so a message can name what is missing or wrong.</summary>
-public static class TaskProposalValidator
-{
-    public static readonly IReadOnlyList<string> Operations = ["add", "subtract", "multiply"];
-
-    /// <summary>The proposal, or the reasons it is not one (each naming its field).</summary>
-    public static (TaskProposal? Proposal, IReadOnlyList<string> Errors) Validate(string json)
+    public static object Read(string json, Type type)
     {
-        JsonNode? root;
-        try
-        {
-            root = JsonNode.Parse(json);
-        }
-        catch (JsonException e)
-        {
-            return (null, [$"not JSON: {e.Message}"]);
-        }
-
-        if (root is not JsonObject o) return (null, ["the proposal must be a JSON object"]);
-
-        var errors = new List<string>();
-        var type = Text(o, "type", errors);
-        if (type is not null && type != "task-proposal") errors.Add($"field 'type' must be \"task-proposal\", not \"{type}\"");
-        var proposalId = Text(o, "proposalId", errors);
-        var capability = Text(o, "capability", errors);
-
-        ArithmeticTask? task = null;
-        if (!o.TryGetPropertyValue("task", out var t) || t is null) errors.Add("missing required field: task");
-        else if (t is not JsonObject to) errors.Add("field 'task' must be an object");
-        else
-        {
-            var operation = Text(to, "operation", errors, "task.");
-            if (operation is not null && !Operations.Contains(operation))
-                errors.Add($"field 'task.operation' must be one of {string.Join(", ", Operations)}, not \"{operation}\"");
-            var a = Number(to, "a", errors);
-            var b = Number(to, "b", errors);
-            if (operation is not null && a is not null && b is not null) task = new ArithmeticTask(operation, a.Value, b.Value);
-        }
-
-        return errors.Count > 0 ? (null, errors) : (new TaskProposal(type!, proposalId!, capability!, task!), []);
+        var value = JsonSerializer.Deserialize(json, type, Options) ?? throw new JsonException($"a {type.Name} must be a JSON object, not null");
+        if (value is IAxiMessage m) m.Check();
+        return value;
     }
 
-    private static string? Text(JsonObject o, string name, List<string> errors, string prefix = "")
+    internal static void NotEmpty(string value, string field)
     {
-        if (!o.TryGetPropertyValue(name, out var n) || n is null) { errors.Add($"missing required field: {prefix}{name}"); return null; }
-        if (n is not JsonValue v || !v.TryGetValue<string>(out var s)) { errors.Add($"field '{prefix}{name}' must be a string"); return null; }
-        if (string.IsNullOrWhiteSpace(s)) { errors.Add($"field '{prefix}{name}' must not be empty"); return null; }
-        return s;
+        if (string.IsNullOrWhiteSpace(value)) throw new JsonException($"field '{field}' must not be empty");
     }
 
-    private static decimal? Number(JsonObject o, string name, List<string> errors)
+    /// <summary>Timestamps: read any ISO-8601 date-time with an offset, write <see cref="TimestampFormat"/>.</summary>
+    private sealed class TimestampConverter : JsonConverter<DateTimeOffset>
     {
-        if (!o.TryGetPropertyValue(name, out var n) || n is null) { errors.Add($"missing required field: task.{name}"); return null; }
-        if (n is JsonValue v && v.GetValueKind() == JsonValueKind.Number && v.TryGetValue<decimal>(out var d)) return d;
-        errors.Add($"field 'task.{name}' must be a number");
-        return null;
+        public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.String && reader.TryGetDateTimeOffset(out var t)
+                ? t
+                : throw new JsonException("a timestamp must be an ISO-8601 date-time string");
+
+        public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.UtcDateTime.ToString(TimestampFormat, CultureInfo.InvariantCulture));
+    }
+}
+
+/// <summary>A slice 1 message: it checks what the serializer cannot (no empty ids).</summary>
+public interface IAxiMessage
+{
+    void Check();
+}
+
+/// <summary>What the Singular app offers an agent: one capability, to one agent, at a time.</summary>
+public sealed record CapabilityCandidate(string CandidateId, string Capability, string AgentId) : IAxiMessage
+{
+    public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
+
+    public void Check()
+    {
+        AxiJson.NotEmpty(CandidateId, "candidateId");
+        AxiJson.NotEmpty(Capability, "capability");
+        AxiJson.NotEmpty(AgentId, "agentId");
+    }
+}
+
+/// <summary>What a proposal asks the capability to do: an operation on two numbers.</summary>
+public sealed record ProposalBody(string Capability, string Operation, decimal A, decimal B);
+
+/// <summary>A task proposed for a candidate. <c>status</c> is <c>proposed</c>, then <c>accepted</c> or <c>rejected</c>.</summary>
+public sealed record TaskProposal(string TaskId, string CandidateId, ProposalBody Proposal, string Status) : IAxiMessage
+{
+    public const string Proposed = "proposed";
+    public const string Accepted = "accepted";
+    public const string Rejected = "rejected";
+
+    public void Check()
+    {
+        AxiJson.NotEmpty(TaskId, "taskId");
+        AxiJson.NotEmpty(CandidateId, "candidateId");
+        AxiJson.NotEmpty(Proposal.Capability, "proposal.capability");
+        AxiJson.NotEmpty(Proposal.Operation, "proposal.operation");
+        if (Status is not (Proposed or Accepted or Rejected)) throw new JsonException($"field 'status' must be proposed, accepted or rejected, not \"{Status}\"");
+    }
+}
+
+/// <summary>One AXI agent event, as the host publishes it: <c>task.proposed</c> or <c>task.outcome</c>.</summary>
+public sealed record AgentEvent(string EventId, string Type, DateTimeOffset Timestamp, string AgentId, string TaskId, string CandidateId) : IAxiMessage
+{
+    public const string TaskProposed = "task.proposed";
+    public const string TaskOutcome = "task.outcome";
+
+    public void Check()
+    {
+        AxiJson.NotEmpty(EventId, "eventId");
+        AxiJson.NotEmpty(AgentId, "agentId");
+        AxiJson.NotEmpty(TaskId, "taskId");
+        AxiJson.NotEmpty(CandidateId, "candidateId");
+        if (Type is not (TaskProposed or TaskOutcome)) throw new JsonException($"field 'type' must be task.proposed or task.outcome, not \"{Type}\"");
+    }
+}
+
+/// <summary>The outcome of one task: accepted or not, why, and the result when there is one.</summary>
+public sealed record Outcome(string TaskId, string CandidateId, string AgentId, bool Accepted, string Rationale, DateTimeOffset Timestamp) : IAxiMessage
+{
+    public decimal? Result { get; init; }
+
+    public void Check()
+    {
+        AxiJson.NotEmpty(TaskId, "taskId");
+        AxiJson.NotEmpty(CandidateId, "candidateId");
+        AxiJson.NotEmpty(AgentId, "agentId");
+        AxiJson.NotEmpty(Rationale, "rationale");
     }
 }
 
 /// <summary>
-/// The Singular sample app: an app that declares one capability candidate, <c>arithmetic</c>, and does the arithmetic
-/// when an agent calls it. In-process and offline; it stands where a Singular app stands on the wire.
+/// The Singular sample app: it offers one capability, <c>singular.sample</c> (add, subtract or multiply two numbers), and
+/// does the arithmetic when an agent calls it. In-process and offline; it stands where a Singular app stands on the wire.
 /// </summary>
-public sealed class SingularSampleApp
+public sealed class SingularSampleApp(TimeProvider? clock = null)
 {
-    public IReadOnlyList<CapabilityCandidate> Candidates { get; } =
-        [new("c-arithmetic", "arithmetic", AxiJson.SchemaVersion) { Operations = TaskProposalValidator.Operations }];
+    public const string Capability = "singular.sample";
 
-    public decimal Compute(ArithmeticTask task) => task.Operation switch
+    public static readonly IReadOnlyList<string> Operations = ["add", "subtract", "multiply"];
+
+    public TimeProvider Clock { get; } = clock ?? TimeProvider.System;
+
+    /// <summary>The candidates the app offers an agent: one, <c>c1</c>.</summary>
+    public IReadOnlyList<CapabilityCandidate> Candidates(string agentId) =>
+        [new("c1", Capability, agentId) { Timestamp = Clock.GetUtcNow() }];
+
+    public bool Offers(string capability) => capability == Capability;
+
+    public decimal Compute(ProposalBody task) => task.Operation switch
     {
         "add" => task.A + task.B,
         "subtract" => task.A - task.B,
@@ -154,25 +184,22 @@ public sealed class SingularAgent(SingularSampleApp app)
 
     public SingularSampleApp App => app;
 
-    public CapabilityCandidate? Match(string capability) => app.Candidates.FirstOrDefault(c => c.Capability == capability);
-
-    public async Task<(AgentRun Run, decimal? Result)> RunAsync(ArithmeticTask task, IAgentExtension observer, CancellationToken ct = default)
+    public async Task<(bool GoalReached, decimal? Result)> RunAsync(ProposalBody task, CancellationToken ct = default)
     {
-        var world = new ArithmeticWorld(app, task);
-        var agent = ControlledAgent.Offline(ArithmeticWorld.Goal(task), AgentOptions.With(observer));
-        var run = await agent.RunAsync(world, maxTicks: 4, ct);
-        return (run, world.Has(ResultReady) ? world.Result : null);
+        var world = new SampleWorld(app, task);
+        var run = await ControlledAgent.Offline(SampleWorld.Goal(task)).RunAsync(world, maxTicks: 4, ct);
+        return (run.GoalReached, world.Has(ResultReady) ? world.Result : null);
     }
 
     /// <summary>One tool, the operation the proposal asks for, which promises <see cref="ResultReady"/>.</summary>
-    private sealed class ArithmeticWorld(SingularSampleApp app, ArithmeticTask task)
-        : CatalogueWorld([new Tool($"arithmetic.{task.Operation}", [], [ResultReady], "read")], [])
+    private sealed class SampleWorld(SingularSampleApp app, ProposalBody task)
+        : CatalogueWorld([new Tool($"{SingularSampleApp.Capability}.{task.Operation}", [], [ResultReady], "read")], [])
     {
         public decimal? Result { get; private set; }
 
-        public static AgentTask Goal(ArithmeticTask task) => new(
-            $"arithmetic {task.Operation}", $"The app computed {task.Operation} of the two numbers.", f => f.Contains(ResultReady),
-            w => w.Has(ResultReady) ? 1 : 0, w => w.Has(ResultReady) ? 1 : 0, [$"arithmetic.{task.Operation}"]);
+        public static AgentTask Goal(ProposalBody task) => new(
+            $"{SingularSampleApp.Capability} {task.Operation}", $"The app computed {task.Operation} of the two numbers.", f => f.Contains(ResultReady),
+            w => w.Has(ResultReady) ? 1 : 0, w => w.Has(ResultReady) ? 1 : 0, [$"{SingularSampleApp.Capability}.{task.Operation}"]);
 
         protected override ActionOutcome Land(Tool tool, string? observation)
         {
@@ -183,63 +210,106 @@ public sealed class SingularAgent(SingularSampleApp app)
 }
 
 /// <summary>
-/// The Application Framework host side of slice 1: it takes a task proposal, matches it against the Singular agent's
-/// capability candidates, runs it, and publishes AXI agent events to whoever subscribes (<see cref="AgentEvent"/>).
+/// The Application Framework host side of slice 1. It serves one configured agent: it takes a task proposed for one of
+/// that agent's candidates, publishes <c>task.proposed</c>, runs the task on the Singular agent, and publishes
+/// <c>task.outcome</c> to whoever subscribes (<see cref="AgentEvent"/>). A candidate offered to another agent, a
+/// capability the app does not offer, or an operation it does not know is rejected, with the reason as the rationale.
 /// </summary>
-public sealed class AgentFrameworkHost(SingularAgent agent)
+public sealed class AgentFrameworkHost(SingularAgent agent, string agentId)
 {
-    private int _sequence;
-
     public event Action<AgentEvent>? AgentEvent;
+
+    public string AgentId => agentId;
 
     public SingularAgent Agent => agent;
 
-    public async Task<Outcome> HandleAsync(TaskProposal proposal, CancellationToken ct = default)
+    private TimeProvider Clock => agent.App.Clock;
+
+    public async Task<Outcome> HandleAsync(CapabilityCandidate candidate, TaskProposal proposal, CancellationToken ct = default)
     {
-        var outcomeId = $"o-{proposal.ProposalId}";
-        Publish("task-received", proposal.ProposalId, proposal.Capability);
-        var candidate = agent.Match(proposal.Capability);
-        if (candidate is null)
+        Publish(AxiSlice.AgentEvent.TaskProposed, proposal);
+        var task = proposal.Proposal;
+        string rationale;
+        decimal? result = null;
+        if (candidate.AgentId != agentId)
+            rationale = $"candidate {candidate.CandidateId} was offered to agent {candidate.AgentId}, not to {agentId}";
+        else if (proposal.CandidateId != candidate.CandidateId)
+            rationale = $"task {proposal.TaskId} names candidate {proposal.CandidateId}, not {candidate.CandidateId}";
+        else if (!agent.App.Offers(candidate.Capability) || task.Capability != candidate.Capability)
+            rationale = $"the Singular sample app offers no capability '{task.Capability}' for candidate {candidate.CandidateId}";
+        else if (!SingularSampleApp.Operations.Contains(task.Operation))
+            rationale = $"capability {task.Capability} has no operation '{task.Operation}' (it has {string.Join(", ", SingularSampleApp.Operations)})";
+        else
         {
-            Publish("task-rejected", proposal.ProposalId, proposal.Capability, detail: "capability.unknown");
-            var rejected = new Outcome(outcomeId, proposal.ProposalId, "rejected", null) { Capability = proposal.Capability, Reason = "capability.unknown" };
-            Publish("outcome-produced", proposal.ProposalId, proposal.Capability, detail: rejected.Status);
-            return rejected;
+            var (goal, value) = await agent.RunAsync(task, ct);
+            result = value;
+            var numbers = $"{task.Operation}({Format(task.A)}, {Format(task.B)})";
+            rationale = goal && value is { } v
+                ? $"the control layer saw {SingularAgent.ResultReady} in the app registry: {numbers} = {Format(v)}"
+                : $"the control layer saw no {SingularAgent.ResultReady} in the app registry for {numbers}";
         }
 
-        Publish("task-accepted", proposal.ProposalId, candidate.Capability, candidate.CandidateId);
-        var observer = new Observer(this, proposal.ProposalId, candidate);
-        var (run, result) = await agent.RunAsync(proposal.Task, observer, ct);
-        var outcome = new Outcome(outcomeId, proposal.ProposalId, "accepted", result)
-        {
-            Capability = candidate.Capability,
-            CandidateId = candidate.CandidateId,
-            GoalReached = run.GoalReached,
-            Reason = result is null ? "no-result" : null,
-        };
-        Publish("outcome-produced", proposal.ProposalId, candidate.Capability, candidate.CandidateId, outcome.Status);
+        var outcome = new Outcome(proposal.TaskId, proposal.CandidateId, agentId, result is not null, rationale, Clock.GetUtcNow()) { Result = result };
+        Publish(AxiSlice.AgentEvent.TaskOutcome, proposal);
         return outcome;
     }
 
-    private void Publish(string type, string proposalId, string? capability, string? candidateId = null, string? detail = null) =>
-        AgentEvent?.Invoke(new AgentEvent(++_sequence, type, proposalId, capability, candidateId, detail));
+    private static string Format(decimal d) => d.ToString(CultureInfo.InvariantCulture);
 
-    /// <summary>The control layer's verdicts, as agent events. Observer only: it changes nothing in the run.</summary>
-    private sealed class Observer(AgentFrameworkHost host, string proposalId, CapabilityCandidate candidate) : IAgentExtension
+    private void Publish(string type, TaskProposal proposal) =>
+        AgentEvent?.Invoke(new AgentEvent(Guid.NewGuid().ToString(), type, Clock.GetUtcNow(), agentId, proposal.TaskId, proposal.CandidateId));
+}
+
+/// <summary>
+/// Slice 1, one candidate at a time: it stands for Singular's proposal step (one task per candidate, no negotiation),
+/// hands the task to the host and keeps the host's agent events and outcomes.
+/// </summary>
+public sealed class AxiSlice1Runner
+{
+    public const string DefaultAgentId = "agent-1";
+
+    private readonly List<AgentEvent> _events = [];
+    private readonly List<Outcome> _outcomes = [];
+    private int _tasks;
+
+    public AxiSlice1Runner(SingularSampleApp? app = null, string agentId = DefaultAgentId)
     {
-        public string Name => "axi-slice1-events";
+        App = app ?? new SingularSampleApp();
+        Host = new AgentFrameworkHost(new SingularAgent(App), agentId);
+        Host.AgentEvent += _events.Add;
+    }
 
-        public void AfterAction(TickContext context, Tool tool, ActionOutcome outcome, ActionVerdict verdict) =>
-            host.Publish(verdict switch { ActionVerdict.Landed => "tool-completed", ActionVerdict.Lied => "tool-lied", _ => "tool-failed" },
-                proposalId, candidate.Capability, candidate.CandidateId, tool.Id);
+    public SingularSampleApp App { get; }
+
+    public AgentFrameworkHost Host { get; }
+
+    public string AgentId => Host.AgentId;
+
+    /// <summary>The task each proposal carries: add 2 and 3 unless set.</summary>
+    public (string Operation, decimal A, decimal B) ProposedTask { get; init; } = ("add", 2, 3);
+
+    public IReadOnlyList<AgentEvent> Events => _events;
+
+    public IReadOnlyList<Outcome> Outcomes => _outcomes;
+
+    /// <summary>Proposes one task for the candidate, runs it on the host, and returns the proposal with its final status.</summary>
+    public async Task<TaskProposal> RunAsync(CapabilityCandidate candidate, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var proposal = new TaskProposal($"t{++_tasks}", candidate.CandidateId, new ProposalBody(candidate.Capability, ProposedTask.Operation, ProposedTask.A, ProposedTask.B), TaskProposal.Proposed);
+        var outcome = await Host.HandleAsync(candidate, proposal, ct);
+        _outcomes.Add(outcome);
+        return proposal with { Status = outcome.Accepted ? TaskProposal.Accepted : TaskProposal.Rejected };
     }
 }
 
-/// <summary>The command: read the proposal file, run it on the host, write the events and the outcome.</summary>
+/// <summary>The command: run every candidate the app offers, write the events and the final outcome, say so.</summary>
 public static class SliceOne
 {
     public const string EventsFile = "agent-events.jsonl";
     public const string OutcomeFile = "outcome.json";
+    public const string Complete = "Slice 1 complete";
+    private const string Usage = "usage: --slice1 [--agent <agent-id>] [--out <dir>]";
 
     /// <summary>samples/Axi/runs/latest, from the project directory recorded at build time; else beside the working directory.</summary>
     public static string DefaultOutput()
@@ -250,30 +320,20 @@ public static class SliceOne
 
     public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, CancellationToken ct = default)
     {
-        string? proposalPath = null;
+        var agentId = AxiSlice1Runner.DefaultAgentId;
         string? outDir = null;
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--proposal" when i + 1 < args.Length: proposalPath = args[++i]; break;
+                case "--slice1": break;
+                case "--agent" when i + 1 < args.Length && !string.IsNullOrWhiteSpace(args[i + 1]): agentId = args[++i]; break;
                 case "--out" when i + 1 < args.Length: outDir = args[++i]; break;
                 default:
                     await error.WriteLineAsync($"unknown or incomplete argument: {args[i]}");
-                    await error.WriteLineAsync("usage: --proposal <task-proposal.json> [--out <dir>]");
+                    await error.WriteLineAsync(Usage);
                     return 2;
             }
-        }
-
-        if (proposalPath is null) { await error.WriteLineAsync("usage: --proposal <task-proposal.json> [--out <dir>]"); return 2; }
-        if (!File.Exists(proposalPath)) { await error.WriteLineAsync($"no proposal file at {proposalPath}"); return 2; }
-
-        var (proposal, errors) = TaskProposalValidator.Validate(await File.ReadAllTextAsync(proposalPath, ct));
-        if (proposal is null)
-        {
-            await error.WriteLineAsync($"invalid task proposal ({proposalPath}):");
-            foreach (var e in errors) await error.WriteLineAsync($"  - {e}");
-            return 2;
         }
 
         var dir = outDir ?? DefaultOutput();
@@ -284,19 +344,25 @@ public static class SliceOne
         File.Delete(eventsPath);
         File.Delete(outcomePath);
 
-        var app = new SingularSampleApp();
-        var host = new AgentFrameworkHost(new SingularAgent(app));
-        var lines = new List<string>();
-        host.AgentEvent += e => lines.Add(AxiJson.Line(e));
+        var runner = new AxiSlice1Runner(agentId: agentId);
+        foreach (var candidate in runner.App.Candidates(agentId))
+        {
+            await output.WriteLineAsync(AxiJson.Line(candidate));
+            await output.WriteLineAsync(AxiJson.Line(await runner.RunAsync(candidate, ct)));
+        }
 
-        foreach (var c in app.Candidates) await output.WriteLineAsync(AxiJson.Line(c));
-        var outcome = await host.HandleAsync(proposal, ct);
+        var final = runner.Outcomes[^1];
+        await File.WriteAllLinesAsync(eventsPath, runner.Events.Select(AxiJson.Line), ct);
+        await File.WriteAllTextAsync(outcomePath, AxiJson.Line(final) + Environment.NewLine, ct);
+        foreach (var e in runner.Events) await output.WriteLineAsync(AxiJson.Line(e));
+        await output.WriteLineAsync(AxiJson.Line(final));
+        if (runner.Outcomes.Any(o => !o.Accepted))
+        {
+            await error.WriteLineAsync($"slice 1 rejected: {string.Join("; ", runner.Outcomes.Where(o => !o.Accepted).Select(o => o.Rationale))}");
+            return 1;
+        }
 
-        await File.WriteAllLinesAsync(eventsPath, lines, ct);
-        await File.WriteAllTextAsync(outcomePath, AxiJson.Line(outcome) + Environment.NewLine, ct);
-        foreach (var l in lines) await output.WriteLineAsync(l);
-        await output.WriteLineAsync(AxiJson.Line(outcome));
-        await output.WriteLineAsync($"wrote {outcomePath} and {eventsPath}");
-        return outcome is { Status: "accepted", Result: not null } ? 0 : 1;
+        await output.WriteLineAsync(Complete);
+        return 0;
     }
 }

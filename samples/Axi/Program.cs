@@ -3,7 +3,7 @@
 // `dotnet run --project samples/Axi -- [--user muted-commuter] [--seed 101] [--answer no] [--debug true]` prints one
 // axi/v1 line per message (Singular ADR-0108 §4, docs/axi/axi-v1.schema.json). Free text (detail, description) only with
 // --debug: Singular discards it at intake, and a production line should not carry it.
-// `--proposal <file>` runs AXI slice 1 instead (SliceOne.cs): a task proposal against the Singular sample app.
+// `--slice1` runs AXI slice 1 instead (SliceOne.cs): the Singular sample app, its candidates, proposals, events, outcome.
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Creatura;
@@ -11,7 +11,7 @@ using Creatura.AxiSlice;
 using Creatura.Worlds;
 using Creatura.Worlds.Samples;
 
-if (args.Contains("--proposal")) return await SliceOne.RunAsync(args, Console.Out, Console.Error);
+if (args.Contains("--slice1")) return await SliceOne.RunAsync(args, Console.Out, Console.Error);
 
 var opts = new Dictionary<string, string>(StringComparer.Ordinal);
 for (var i = 0; i + 1 < args.Length; i += 2) opts[args[i]] = args[i + 1];

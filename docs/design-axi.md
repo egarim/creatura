@@ -108,57 +108,66 @@ If an app owner later needs these translations as a library, they move out of th
 
 ## Slice 1 against a Singular sample app (slice F, #69)
 
-`samples/Axi/SliceOne.cs`, reached with `--proposal`: one task proposal, read from a JSON file, against the **Singular
-sample app** (`SingularSampleApp`, in process and offline), which declares one capability candidate, `arithmetic`. The
-sample creates an `AgentFrameworkHost` with the Singular agent (`SingularAgent`: the app's capability as a Creatura
-world, run by `ControlledAgent` from `Creatura.Hosts.AgentFramework`, the planner in the model's seat) and subscribes to
-its AXI agent events (`host.AgentEvent += …`). The control layer judges the call the usual way: the result counts only
-when the app's registry gained `result.ready`. Slice 1 only: one proposal, one candidate, no negotiation.
+`samples/Axi/SliceOne.cs`, reached with `--slice1`: the **Singular sample app** (`SingularSampleApp`, in process and
+offline) offers one capability candidate, `singular.sample` (add, subtract or multiply two numbers), to the configured
+agent (`agent-1` unless `--agent`). `AxiSlice1Runner.RunAsync(candidate)` stands for Singular's proposal step: it proposes
+one task for the candidate and hands it to the **Application Framework host side** (`AgentFrameworkHost`), which runs it
+with the Singular agent (`SingularAgent`: the app's capability as a Creatura world, run by `ControlledAgent` from
+`Creatura.Hosts.AgentFramework`, the planner in the model's seat) and publishes AXI agent events to its subscribers
+(`host.AgentEvent += …`). The control layer judges the call the usual way: the task is accepted only when the app's
+registry gained `result.ready`. The host serves one agent: a candidate offered to another agent, a capability the app
+does not offer or an operation it does not know is rejected, and the reason is the rationale. Slice 1 only: one task per
+candidate, no negotiation. No file and no network reach this path; the command line is the only input.
 
 The invocation, from the repository root:
 
 ```
-dotnet run --project samples/Axi -- --proposal samples/Axi/inputs/task-proposal.json
+dotnet run --project samples/Axi -- --slice1 [--agent agent-1] [--out <dir>]
 ```
 
-`--out <dir>` writes somewhere else than `samples/Axi/runs/latest` (the default, whatever the working directory; each
-run replaces it; `runs/` is not committed). Exit codes: **0** accepted with a result; **1** rejected (a capability the app
-does not offer) or no result; **2** a missing file or an invalid proposal, with one line per problem on stderr, each
-naming its field (`missing required field: proposalId`).
+It prints each candidate, its task proposal, the agent events and the final outcome as JSON lines, then
+`Slice 1 complete`, and exits **0**; **1** when an outcome was rejected (the rationales on stderr, no `Slice 1 complete`);
+**2** on an unknown argument. It writes `samples/Axi/runs/latest/agent-events.jsonl` (one agent event per line) and
+`samples/Axi/runs/latest/outcome.json` (the final outcome), or the same two files under `--out <dir>`; each run replaces
+them; `runs/` is not committed.
 
-**Input**, `samples/Axi/inputs/task-proposal.json`. Every field is required; `task.operation` is `add`, `subtract` or
-`multiply`; `a` and `b` are JSON numbers.
+**The four JSON shapes.** Keys are camelCase; every key shown is required unless said otherwise, and a reader refuses
+unknown keys, a missing or empty id, and a timestamp that is not ISO-8601. Timestamps are written in UTC as
+`yyyy-MM-ddTHH:mm:ss.fffZ`. The fixtures in `tests/AxiSlice1/fixtures/` are these examples, and the suite `AxiSlice1`
+(`tests/Creatura.Hosts.AgentFramework.Tests/AxiSlice1.cs`) round-trips each.
+
+**Capability candidate**: exactly `candidateId`, `capability`, `agentId`, `timestamp`.
 
 ```json
-{"type":"task-proposal","proposalId":"p-001","capability":"arithmetic","task":{"operation":"add","a":2,"b":3}}
+{"candidateId":"c1","capability":"singular.sample","agentId":"agent-1","timestamp":"2026-11-30T09:00:00.000Z"}
 ```
 
-**The capability candidate** the app offers (printed on stdout first):
+**Task proposal**: exactly `taskId`, `candidateId`, `proposal` (`capability`, `operation`: `add`, `subtract` or
+`multiply`, `a` and `b`: JSON numbers) and `status`: `proposed` when the task goes to the host; `RunAsync` returns it with
+`accepted` or `rejected`.
 
 ```json
-{"candidateId":"c-arithmetic","capability":"arithmetic","schemaVersion":"axi-slice1/v1","type":"capability-candidate","operations":["add","subtract","multiply"]}
+{"taskId":"t1","candidateId":"c1","proposal":{"capability":"singular.sample","operation":"add","a":2,"b":3},"status":"proposed"}
 ```
 
-**Output 1**, `samples/Axi/runs/latest/outcome.json`: one object. `status` is `accepted` or `rejected`; `result` is
-absent when there is none, and `reason` says why (`capability.unknown`, `no-result`).
+**Agent event**: `eventId` (a uuid), `type`, `timestamp`, `agentId` (the host's configured agent), `taskId`,
+`candidateId`. Per candidate the log holds exactly one `task.proposed` and then one `task.outcome`.
 
 ```json
-{"outcomeId":"o-p-001","proposalId":"p-001","status":"accepted","result":5,"type":"outcome","capability":"arithmetic","candidateId":"c-arithmetic","goalReached":true}
+{"eventId":"5b0f6c1e-2a43-4d8e-9a51-0c7d2f4e8b11","type":"task.proposed","timestamp":"2026-11-30T09:00:00.010Z","agentId":"agent-1","taskId":"t1","candidateId":"c1"}
+{"eventId":"9e2d7a40-6f1b-4c3a-8d25-71b0e9c4a6f3","type":"task.outcome","timestamp":"2026-11-30T09:00:00.250Z","agentId":"agent-1","taskId":"t1","candidateId":"c1"}
 ```
 
-**Output 2**, `samples/Axi/runs/latest/agent-events.jsonl`: one agent event per line, in order (`sequence`). The event
-types are `task-received`, `task-accepted` or `task-rejected`, one `tool-completed` / `tool-failed` / `tool-lied` per
-call the control layer judged (`detail` is the tool), and `outcome-produced` (`detail` is the status).
+**Outcome**: `taskId`, `candidateId`, `agentId`, `accepted` (a boolean), `rationale` (a non-empty string), `timestamp`,
+and `result` (a number) only when there is one.
 
 ```json
-{"sequence":1,"eventType":"task-received","proposalId":"p-001","capability":"arithmetic","type":"agent-event"}
-{"sequence":2,"eventType":"task-accepted","proposalId":"p-001","capability":"arithmetic","candidateId":"c-arithmetic","type":"agent-event"}
-{"sequence":3,"eventType":"tool-completed","proposalId":"p-001","capability":"arithmetic","candidateId":"c-arithmetic","detail":"arithmetic.add","type":"agent-event"}
-{"sequence":4,"eventType":"outcome-produced","proposalId":"p-001","capability":"arithmetic","candidateId":"c-arithmetic","detail":"accepted","type":"agent-event"}
+{"taskId":"t1","candidateId":"c1","agentId":"agent-1","accepted":true,"rationale":"the control layer saw result.ready in the app registry: add(2, 3) = 5","timestamp":"2026-11-30T09:00:00.250Z","result":5}
 ```
 
-The checks are `tests/Creatura.Axi.Tests` (`dotnet test tests/Creatura.Axi.Tests`): the shapes round-trip, the host
-publishes its events to a subscriber, and the sample run from the repository root writes these two files.
+The checks are the `AxiSlice1` suite in `tests/Creatura.Hosts.AgentFramework.Tests`, run by `dotnet test Creatura.slnx`:
+the candidate's shape, the proposal `RunAsync` returns, the event log per candidate, the outcome, the command in process
+and as a process, rejections, malformed input, and the fixtures' round trip.
 
 ## The sample world: a virtual TikTok (slice B, #64)
 
