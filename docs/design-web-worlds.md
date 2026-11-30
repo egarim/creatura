@@ -11,7 +11,8 @@ Singular adapter template (`samples/ux/singular-starter.adapter.json`, not run a
 design axis (`UxMemory`, `UxDesigns`, `--designs`, `--memory`); phase 2c's judge and summary writer (`UxJudge`,
 `UxSummary`, `creatura ux judge`); the rest of 2c, vision on the triggers and the stuck alarm in the loop (`UxStuckAlarm`,
 `limits.models.vision`, `--vision`); phase 3's barriers on the page (`dodge`, `cover`, `drop-letter`); record and replay
-(`UxRecorder`, `--record`, `tools/web-viewer`). `scroll` is still a design.
+(`UxRecorder`, `--record`, `tools/web-viewer`); the scroll actions `scroll_down` and `scroll_up` (`WebScroll`, see
+Viewports).
 
 ## The problem
 
@@ -52,7 +53,7 @@ every other Creatura world asks.
 | uxkit | Creatura | in a web world |
 |---|---|---|
 | the page | the fact registry (`Facts`) | `page:<path>`, plus the task's done fact (`done:<task>`) while the app's data says so. The page's words are not facts: they are what the page *reports* |
-| the controls on screen | the tools this tick (`AvailableTools`) | one tool per control, rebuilt after every action, plus `back` and `wait` |
+| the controls on screen | the tools this tick (`AvailableTools`) | one tool per control, rebuilt after every action, plus `back`, `wait`, `scroll_down` and `scroll_up` |
 | an action | `Act(toolId, payload)` | click, fill or select on the element the persona saw; the payload is the text or the option |
 | what the page shows after it | the report (`ActionOutcome`) | succeeded unless the action failed or the page now shows error text the adapter names; the observation is one line of what changed |
 | `check(task)` | `EffectsLanded` and the goal | a control the task names as a *commit* (a save, a send) promises the done fact, and only the data grants it. A commit the page took and the data does not show is judged a **lie** |
@@ -275,8 +276,32 @@ screen now means the page refused it.
 
 An environment is a viewport (`width`, `height`) and `mobile` (Playwright's `IsMobile` and `HasTouch`), so the same
 task is run on a phone layout and a desktop one. The observation is read inside the viewport first: controls on
-screen come before controls below it, which are marked "below, scroll to reach". Phase 2: a `scroll` action, a
-device scale factor and a user agent per environment, and vision on the triggers.
+screen come before controls below it, which are marked "below, scroll to reach". Still to come: a device scale
+factor and a user agent per environment.
+
+### Scrolling (built)
+
+Two actions move the viewport so a persona can reach a control below it: `scroll_down` and `scroll_up`. They are in
+the tools every tick, next to `back` and `wait`, once each; a persona says them as `scroll_down` or `scroll down`
+(`scroll_up`, `scroll up`), and an offline script as a line `scroll_down` or `scroll_up`. They promise nothing and
+are not judged by what the page says: a scroll moves the viewport and nothing else.
+
+- **A fixed step, deterministic.** One scroll moves the viewport exactly `WebWorldOptions.ScrollStep` CSS pixels
+  (default 400, half the smallest demo viewport's height, so nothing is jumped over), down or up from where it is
+  now. The new offset is arithmetic (`WebScroll.Next`), not a wheel event: the world reads the offset and the
+  furthest the page goes, computes the target, and calls `scrollTo` with `behavior: 'instant'`, so a page with
+  smooth scrolling still lands at once. From the same offset the same scrolls always end at the same offset, and
+  N `scroll_down` then N `scroll_up` come back to where they started (0 at the top) unless an edge was hit.
+- **Edges.** The offset is held between 0 and the page's maximum (`scrollHeight - innerHeight`, 0 for a page that
+  fits). The last step down may be shorter and stops at the bottom. `scroll_up` at 0 and `scroll_down` at the
+  bottom are not failures: the action succeeds, the offset stays where it was, and the outcome says "already at the
+  top" or "already at the bottom". Nothing is thrown.
+- **The offset is observed and recorded.** The observation carries `ScrollY` and `MaxScrollY`. Every action the
+  world takes is written to `WebWorld.Actions` in the order it was asked (its number, the action's name, whether it
+  succeeded, the scroll offset after it); with `--record` a scroll's tick carries `scrollOffset`, and every frame
+  `scrollY`.
+- **The demo.** `GET /long` on the demo app is a page taller than any demo viewport with a button ("Reach me")
+  below the fold; `ScrollTests` scroll down to it, check its rectangle lies in the viewport, and click it.
 
 ## Barriers
 
@@ -662,7 +687,7 @@ the script judge's 15: two browser launches and the restart's patience.
 | 2c | the summary writer and the judge as seats; vision on the triggers; the stuck alarm in the loop | W21 to W25 (done); W10 and the judge against W9's person are still open |
 | 3 | barriers on the page: `dodge`, `cover`, `drop-letter` | W26 to W29 (done) |
 | R | record and replay of web runs: `--record`, `replay.jsonl` with a JPEG per screen, the viewer | W30 to W32 (done) |
-| 3+ | `scroll`, more page barriers (a modal, a slow render, a reordered list) | a design's catch rate per barrier, per viewport |
+| 3+ | more page barriers (a modal, a slow render, a reordered list) | a design's catch rate per barrier, per viewport |
 
 ## What this note does not cover
 
