@@ -565,9 +565,11 @@ public static class UxCommand
         catch (Exception e) when (WebBrowser.IsBrowserFailure(e))
         {
             error.WriteLine($"no browser could be started: {e.Message.Split('\n')[0]}");
-            error.WriteLine(e.Message.Contains("Driver not found", StringComparison.Ordinal)
-                ? FallbackMessage().TrimEnd()
-                : "install Chromium for Playwright (pwsh playwright.ps1 install chromium, beside Creatura.Worlds.Web.dll), or pass --browser <path to chromium>");
+            error.WriteLine(!e.Message.Contains("Driver not found", StringComparison.Ordinal)
+                ? "install Chromium for Playwright (pwsh playwright.ps1 install chromium, beside Creatura.Worlds.Web.dll), or pass --browser <path to chromium>"
+                : IsSingleFile(AssemblyLocation())
+                    ? FallbackMessage().TrimEnd()
+                    : "Playwright's driver (.playwright) is missing beside Creatura.Worlds.Web.dll: rebuild or reinstall creatura so it is restored, or set PLAYWRIGHT_DRIVER_SEARCH_PATH to a folder that has it");
             return null;
         }
     }
