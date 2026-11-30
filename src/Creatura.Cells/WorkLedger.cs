@@ -335,6 +335,29 @@ public interface ILedgerStore
     MergeResult LoadInto(WorkLedger ledger);
 
     void Save(WorkLedger ledger);
+
+    /// <summary>
+    /// Stores one entry beside what the store holds: loads into a ledger that trusts <paramref name="trustedOwners"/>,
+    /// merges the entry (every check of <see cref="WorkLedger.Merge(IEnumerable{SignedEntry})"/>) and saves. Name every
+    /// owner whose entries the store holds: a store that writes its file whole keeps only what the ledger admitted.
+    /// Throws when the ledger refuses the entry.
+    /// </summary>
+    void Append(SignedEntry entry, params IEnumerable<string> trustedOwners)
+    {
+        var ledger = new WorkLedger(trustedOwners);
+        LoadInto(ledger);
+        var merged = ledger.Merge([entry]);
+        if (merged.Rejected.Count > 0) throw new InvalidOperationException($"{entry.Id} cannot be stored here: {merged.Rejected[0].Reason}");
+        Save(ledger);
+    }
+
+    /// <summary>The stored entry for (cell, sequence) as a ledger that trusts <paramref name="trustedOwners"/> admits it, or null.</summary>
+    SignedEntry? Read(string cell, long sequence, params IEnumerable<string> trustedOwners)
+    {
+        var ledger = new WorkLedger(trustedOwners);
+        LoadInto(ledger);
+        return ledger.Get(cell, sequence);
+    }
 }
 
 /// <summary>
@@ -342,6 +365,7 @@ public interface ILedgerStore
 /// line, written whole through a rename. Loading merges into a ledger, so a file edited by hand is checked like any
 /// other arrival.
 /// </summary>
+[CreaturaService(typeof(ILedgerStore))]
 public sealed class JsonLedgerStore(string path) : ILedgerStore
 {
     public const int Schema = 1;

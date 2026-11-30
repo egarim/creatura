@@ -100,6 +100,7 @@ public sealed class InMemoryRecordStore : IRecordStore
 }
 
 /// <summary>A store on disk: one JSON file per key under a directory, written whole on every save.</summary>
+[CreaturaService(typeof(IRecordStore))]
 public sealed class JsonRecordStore : IRecordStore
 {
     public JsonRecordStore(string directory) => Directory = directory;
