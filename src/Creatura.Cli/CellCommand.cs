@@ -36,6 +36,8 @@ public static class CellCommand
                                        serve the activity stream as a page on 127.0.0.1 only, read-only, and open it
           fleet [--json]               who is working on what, now: one line per cell, revoked cells left out, quiet
                                        ones marked (what creatura-console fleet shows; docs/design-console.md)
+          context [--json]             the claims and hand-offs, oldest first, each with its time, event and the owner
+                                       whose key endorsed its cell (what creatura-console context shows)
 
         turns, so two cells neither wait on each other nor both lead (docs/design-turns.md):
           wait --on <cell or entry id> --row <why>
@@ -79,12 +81,17 @@ public static class CellCommand
           accept --endorsement <file>  back on the new vessel: keep the endorsement if it covers this cell, say hello
           sync --hub <url> [--quiet]   push to and pull from a ledger hub (Creatura.Cells.Hub), e.g. http://100.100.1.5:5181;
                                        --quiet prints only when something moved or failed
+          sync --folder <dir>          sync both ways with the ledger.json in a folder another vessel reaches too (a share);
+                                       the folder written with \ or /, on Windows or Linux alike
           publish-hub                  publish the hub into <home>/hub/app (--project <csproj>)
           launchd-config --hub <url> [--listen <address:port>] [--trust <file>] [--interval <seconds>]
                                        print the launchd agents: sync every interval (default 60), and the hub with --listen
           install-launchd ...          the same options: write them to ~/Library/LaunchAgents and load them (--dry-run)
           uninstall-launchd            unload and remove both agents
           owner-key [--out <file>]     on the owner's vessel: the owner's PUBLIC key, for a hub's --trust file
+          trust (--key <public key> | --file <file>)
+                                       trust a teammate's owner key from now on, across restarts: this home's ledger and
+                                       a hub started with --home accept their cells' entries; --file reads owner-key's file
           share --file <path> --hub <url> [--claim <id>] [--to <cell,...>] [--type <content type>]
                                        seal a file (64 MB at most) for every endorsed cell, or only --to, upload it, record it
           files [--claim <id>]         the shared files this cell can open, with name, type and size
@@ -152,6 +159,7 @@ public static class CellCommand
                 "activity" => Activity(context),
                 "stream" => Stream(context),
                 "fleet" => Fleet(context),
+                "context" => ContextCommand(context),
                 "wait" => Wait(context),
                 "propose" => Propose(context),
                 "answer" => Answer(context),
@@ -172,6 +180,7 @@ public static class CellCommand
                 "accept" => Accept(context),
                 "sync" => Sync(context),
                 "owner-key" => OwnerKeyCommand(context),
+                "trust" => Trust(context),
                 "revoke" => RevokeCommand(context),
                 "share" => Share(context),
                 "files" => Files(context),
@@ -769,6 +778,22 @@ public static class CellCommand
         return 0;
     }
 
+    /// <summary>The Context (<see cref="ContextView"/>): claims and hand-offs with their time, event and owner; --json for the console.</summary>
+    private static int ContextCommand(Context c)
+    {
+        if (!c.Home.IsInitialized)
+        {
+            c.Err.WriteLine($"no cell under {c.Home.Root}: run `creatura cell init`");
+            return 1;
+        }
+
+        using var cell = c.Home.OpenCell(c.Source, Position(c), c.Creatura);
+        WorkLedger ledger;
+        using (LedgerLock.Acquire(c.Home.Root, InteractiveLockWait)) ledger = OpenLedger(c, cell).Ledger;
+        c.Out.Write(c.Options.ContainsKey("--json") ? ContextView.Document(ledger) + "\n" : ContextView.Render(ContextView.Rows(ledger)));
+        return 0;
+    }
+
     private static int Activity(Context c)
     {
         if (!c.Home.IsInitialized)
@@ -1032,6 +1057,7 @@ public static class CellCommand
             return 1;
         }
 
+        if (c.Options.GetValueOrDefault("--folder") is { Length: > 0 } folder) return SyncFolder(c, folder);
         var hub = new Uri(Required(c, "--hub"));
         using var cell = c.Home.OpenCell(c.Source, Position(c), c.Creatura);
         if (!cell.Identity.IsEndorsed) throw new InvalidOperationException($"{cell.Id} is not endorsed: run `creatura cell accept` first");
@@ -1063,6 +1089,44 @@ public static class CellCommand
         foreach (var rejection in report.Pulled.Rejected.Take(5)) c.Out.WriteLine($"  refused    {rejection.EntryId}: {rejection.Reason}");
         c.Out.WriteLine($"ledger       {held + report.Pulled.Added} entries, digest {snapshot.Digest()[..16]}");
         return report.Pushed ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Syncs this home's ledger both ways with the <c>ledger.json</c> of a folder (<see cref="LedgerFolder"/>), named
+    /// with backslashes or forward slashes on either system. Entries from the folder are verified like any arrival.
+    /// </summary>
+    private static int SyncFolder(Context c, string folder)
+    {
+        using var cell = c.Home.OpenCell(c.Source, Position(c), c.Creatura);
+        if (!cell.Identity.IsEndorsed) throw new InvalidOperationException($"{cell.Id} is not endorsed: run `creatura cell accept` first");
+        using var locked = LedgerLock.Acquire(c.Home.Root, InteractiveLockWait);
+        var (ledger, store) = OpenLedger(c, cell);
+        var report = LedgerFolder.Sync(ledger, folder);
+        store.Save(ledger);
+        c.Out.WriteLine($"folder       {report.File}");
+        c.Out.WriteLine($"received     {report.Taken.Added} new, {report.Taken.Duplicates} already held, {report.Taken.Rejected.Count} refused");
+        foreach (var rejection in report.Taken.Rejected.Take(5)) c.Out.WriteLine($"  refused    {rejection.EntryId}: {rejection.Reason}");
+        c.Out.WriteLine($"sent         {report.Given} entr{(report.Given == 1 ? "y" : "ies")}");
+        c.Out.WriteLine($"ledger       {ledger.Count} entries, digest {report.Digest[..16]}");
+        return 0;
+    }
+
+    /// <summary>
+    /// Trusts a teammate's owner key from now on (<see cref="CellHome.TrustTeammate"/>): kept in the home, so the trust
+    /// outlives a restart. Takes the key itself or the file <c>owner-key --out</c> wrote; never a private key.
+    /// </summary>
+    private static int Trust(Context c)
+    {
+        IReadOnlyList<string> keys = c.Options.GetValueOrDefault("--file") is { Length: > 0 } file
+            ? OwnerPublicKeys.Read(file)
+            : [Required(c, "--key").Trim()];
+        if (keys.Count == 0) throw new ArgumentException("the file holds no owner public key");
+        foreach (var key in keys)
+        {
+            var added = c.Home.TrustTeammate(key);
+            c.Out.WriteLine($"teammate     {CellKey.FingerprintOf(key)} {(added ? "trusted from now on" : "already trusted")} ({c.Home.TeammatesPath})");
+        }
+        return 0;
     }
 
     /// <summary>The owner's public key, one line, for a hub's <c>--trust</c> file. The private key is never written or printed.</summary>
