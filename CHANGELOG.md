@@ -273,6 +273,18 @@
   dropped a letter passed as landed in most designs; a save after lost input is judged `input-lost`, not `app-lied`.
   W26 to W29 hold.
 
+- **The seat is told what it is not** (docs/reading-one-spirit-one-vessel.md, V5): the model seat's system prompt now
+  says that it is not the agent's identity or memory, that nothing of the exchange reaches the next tick unless the
+  architecture writes it down, that the vessel can change under it, and that the goal belongs to the principal, not to
+  the seat. A model handed a role and open commitments otherwise defends a continuity it does not have.
+  Arm S's earlier readings predate the paragraph, so a new reading of that arm is a new arm's, not a rerun.
+- **One possessor of the world per tick, and a spirit that keeps its claim across vessels** (same note):
+  `OnePossessorTests` pins the loop's one-action-per-tick invariant across the five designs and against a seat and an
+  extension that both propose; `OneSpiritTwoVesselsTests` and `samples/VesselMove` (`tools/try-one-spirit.sh`) carry a
+  cell's home to a second vessel and show the open claim continuing under the same creatura id — one creatura, two
+  vessels on the path of the work. No production change was needed for either: V3 turned out to be enforced already
+  (`Regulators.Join` refuses two framers, "a creature has one trace").
+
 ## 0.2.0-preview.3 (2026-10-30)
 
 - **One culture for every text** (the owner's decision, issue #5): traces, notes, self-descriptions and model prompts

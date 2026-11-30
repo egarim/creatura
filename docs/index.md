@@ -57,5 +57,7 @@ agent tools around it, as hosts and as cells.
 - [Setting up a model for the convoy](convoy-models.md).
 - [The replay format](replay-format.md): how a UI watches a run.
 - [Sources](sources.md): whose public work the designs read, in the author's words.
+- [Reading: one spirit, one vessel](reading-one-spirit-one-vessel.md): what a talk on possession says about the
+  vessel, the principal and the record, and where each of its four claims landed.
 
 Free for noncommercial use under the [PolyForm Noncommercial License 1.0.0](https://github.com/egarim/creatura/blob/main/LICENSE.md).

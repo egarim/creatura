@@ -186,7 +186,9 @@ public class ModelPolicyTests
         Assert.Equal(0, unbudgeted.PromptsTrimmed);
 
         var trimmed = SeatStubHandler.OpenAi("""{"tool":null,"why":"ok"}""");
-        var budgeted = new ModelPolicy(SeatFixtures.Json(), SeatFixtures.Client(trimmed)) { PromptBudgetTokens = 700 };
+        // 780 is the first trim level with room for the system prompt: at 700 the system's own growth pushed the
+        // budget a level further, which trims history again (documented, but not what this test is about).
+        var budgeted = new ModelPolicy(SeatFixtures.Json(), SeatFixtures.Client(trimmed)) { PromptBudgetTokens = 780 };
         await budgeted.NextAsync(SeatFixtures.Context(history));
         Assert.Contains("HISTORY (this run, last 3 of 40)", trimmed.LastBody);
         Assert.Contains("permission.deploy", trimmed.LastBody);
@@ -205,5 +207,25 @@ public class ModelPolicyTests
         Assert.Null(suggestion.Tool);
         Assert.Equal("apply-patch needs a payload and none was supplied", suggestion.Rationale);
         Assert.Contains("NEEDS PAYLOAD: the patch", handler.LastBody);
+    }
+
+    /// <summary>
+    /// V5 (docs/reading-one-spirit-one-vessel.md): the seat is told what it is not. A model handed a role and open
+    /// commitments will otherwise defend a continuity it does not have, so the prompt names the record, the vessel
+    /// that can change, and the principal's goal — in both protocols, since the JSON one adds an instruction to the
+    /// same system prompt.
+    /// </summary>
+    [Fact]
+    public void TheSeatIsToldWhatItIsNotWhateverTheProtocol()
+    {
+        var context = SeatFixtures.Context();
+        foreach (var native in new[] { true, false })
+        {
+            var system = ModelPolicy.RenderPrompt(context, native).System;
+            Assert.Contains("you are not the agent's identity", system);
+            Assert.Contains("you are not the agent's identity and not its memory", system);
+            Assert.Contains("The vessel you run in can change under you", system);
+            Assert.Contains("not yours to rewrite", system);
+        }
     }
 }

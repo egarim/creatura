@@ -29,6 +29,7 @@
     <Project Path="samples/GraphBench/GraphBench.csproj" />
     <Project Path="samples/Axi/Axi.csproj" />
     <Project Path="samples/AxiAgent/AxiAgent.csproj" />
+    <Project Path="samples/VesselMove/VesselMove.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Creatura.Tests/Creatura.Tests.csproj" />
