@@ -641,6 +641,31 @@ fails it at: `down` cannot open the page, `label` has no field named Item, `live
 second browser, `check` never writes the tick, `persist` forgets on restart. A judge run takes about 30 s, against
 the script judge's 15: two browser launches and the restart's patience.
 
+## Paid runs (T-CRE-11)
+
+A paid run puts a real model in the persona, judge and vision seats of a web-world scenario (`PaidRun.cs`). It is
+opt-in: only a run config with `"modelProvider": "paid"` gets HTTP transports (`PaidTransportFactory`); any other config
+gets the bundled stubs, which call nothing and cost nothing, and the default demo run is unchanged. The config names
+each endpoint by environment variable only, never by value:
+
+```json
+{
+  "modelProvider": "paid",
+  "persona": { "urlEnv": "PERSONA_URL", "keyEnv": "PERSONA_KEY", "model": "…" },
+  "judge":   { "urlEnv": "JUDGE_URL",   "keyEnv": "JUDGE_KEY",   "model": "…" },
+  "vision":  { "urlEnv": "VISION_URL",  "keyEnv": "VISION_KEY",  "model": "…" },
+  "inputPerMillion": 0, "outputPerMillion": 0
+}
+```
+
+Each transport posts an OpenAI-shaped chat body to its URL, with a bearer key when the config names one. Before every
+call the meter's quote (the most the call may cost) is checked against the **total cap** ($10, with what
+`runs/total-spend.json` says all paid runs have cost) and then the **run cap** ($1). A call that could pass either is
+not made: the run stops with `total_cap_exceeded` or `cost_cap_exceeded`. Every run writes `runs/<run-id>/summary.json`
+(run id, status, cost, per-model usage, transcript) and `transcript.json`, and adds its cost to `runs/total-spend.json`.
+These cost records are their own files; the ledger and its entries are not touched, and neither is the judge/human-check
+protocol.
+
 ## Decisions for the owner
 
 | | decision | options | recommendation |
