@@ -7,19 +7,20 @@ namespace Creatura.Worlds.Web;
 
 /// <summary>
 /// One action as a person says it (uxkit's answer set): <c>click N</c>, <c>type N</c> with the text, <c>choose N</c>
-/// with the option, <c>back</c>, <c>wait</c>, <c>give up</c>. N is a control's number on the screen the person saw.
+/// with the option, <c>back</c>, <c>wait</c>, <c>scroll_down</c>, <c>scroll_up</c>, <c>give up</c>. N is a control's number on the screen the person saw.
 /// </summary>
 public sealed record PersonAction(string Verb, int? Number, string? Text)
 {
     public const string GiveUp = "give up";
 
-    /// <summary>Reads <c>click 3</c>, <c>type 2</c>, <c>back</c>, <c>give up</c>; null when the words are none of those.</summary>
+    /// <summary>Reads <c>click 3</c>, <c>type 2</c>, <c>back</c>, <c>scroll_down</c> (or <c>scroll down</c>), <c>give up</c>; null when the words are none of those.</summary>
     public static PersonAction? Parse(string? action, string? text)
     {
         var words = (action ?? "").Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return null;
         var verb = words[0];
-        if (verb is "back" or "wait" && words.Length == 1) return new PersonAction(verb, null, null);
+        if (verb is "back" or "wait" or WebTools.ScrollDown or WebTools.ScrollUp && words.Length == 1) return new PersonAction(verb, null, null);
+        if (string.Join(' ', words) is "scroll down" or "scroll up") return new PersonAction(words[1] == "down" ? WebTools.ScrollDown : WebTools.ScrollUp, null, null);
         if (string.Join(' ', words) is GiveUp or "giveup" or "stop") return new PersonAction(GiveUp, null, null);
         if (verb is "click" or "tap" or "type" or "choose" or "select" && words.Length == 2
             && int.TryParse(words[1].TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out var n))
@@ -37,6 +38,7 @@ public sealed record PersonAction(string Verb, int? Number, string? Text)
         {
             case "back": return (WebTools.Back, null);
             case "wait": return (WebTools.Wait, null);
+            case WebTools.ScrollDown or WebTools.ScrollUp: return (Verb, null);
             case GiveUp: return (null, null);
         }
 
@@ -55,7 +57,7 @@ public sealed record PersonAction(string Verb, int? Number, string? Text)
 /// order a person would take them. It is deterministic, costs nothing, and like every seat it can only take what the
 /// architecture shows it: a control that is not on screen, or that the control layer has put out of sight, is not
 /// taken. Lines: <c>click Save</c>, <c>type Note: buy milk</c>, <c>choose Colour: red</c>, <c>back</c>, <c>wait</c>,
-/// <c>give up</c>; <c>#</c> starts a comment.
+/// <c>scroll_down</c>, <c>scroll_up</c>, <c>give up</c>; <c>#</c> starts a comment.
 /// </summary>
 public sealed class WebScriptPolicy : IPolicy
 {
@@ -91,6 +93,7 @@ public sealed class WebScriptPolicy : IPolicy
         {
             case "back": return Visible(WebTools.Back, tag, null, context);
             case "wait": return Visible(WebTools.Wait, tag, null, context);
+            case WebTools.ScrollDown or WebTools.ScrollUp: return Visible(verb, tag, null, context);
             case "give": return new PolicySuggestion(null, tag);
         }
 
@@ -165,7 +168,8 @@ public sealed class PersonaPolicy : IPolicy
         What you want to do: {goal}
         You see only what is on the screen: the visible text and a numbered list of the controls on it.
         Each turn, do ONE thing, as this person would:
-          click N | type N (with "text") | choose N (with "text", the option) | back | wait | give up
+          click N | type N (with "text") | choose N (with "text", the option) | back | wait | scroll_down | scroll_up | give up
+        A control marked "below, scroll to reach" is further down the page: scroll_down moves the screen down to it.
         Say "done": true only when you believe what you wanted is done.
         Respond with JSON only, exactly:
         {"action": "<one of the above>", "text": "<what to type or choose, or omitted>", "confidence": <0 to 1>, "done": <true|false>, "why": "<one short sentence>"}
