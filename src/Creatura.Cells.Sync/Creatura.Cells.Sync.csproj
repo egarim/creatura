@@ -15,6 +15,10 @@
 
   <ItemGroup>
     <PackageReference Include="BIT.Data.Sync" Version="3.0.0" />
+    <!-- The ledger sync's EF provider (docs/replaceable-services.md): its delta store in SQLite through EF Core, picked
+         in configuration, as SyncFramework's own stores are. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.14" />
   </ItemGroup>
 
 </Project>

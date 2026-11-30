@@ -909,7 +909,7 @@ public static class CellCommand
     /// in-process with no process id (each run is a new process, and the cell should not say hello again for that).
     /// </summary>
     private static Position Position(Context c) =>
-        (c.NoMesh ? null : Cells.Position.FromTailscaleStatus((c.Source ?? new PlatformVesselSource()).MeshStatusJson()))
+        (c.NoMesh ? null : Cells.Position.FromTailscaleStatus((c.Source ?? Sqlite.CreaturaServices.Resolve<IVesselSource>()).MeshStatusJson()))
         ?? new Position(PositionKind.InProcess) { Channel = "creatura cell" };
 
     private static (WorkLedger Ledger, ILedgerStore Store) OpenLedger(Context c, LocalCell cell)

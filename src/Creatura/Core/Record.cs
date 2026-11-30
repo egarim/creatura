@@ -99,6 +99,16 @@ public sealed class InMemoryRecordStore : IRecordStore
     }
 }
 
+/// <summary>
+/// The providers of <see cref="IRecordStore"/> that reach the disk, handed out as the contract: an assembly other than
+/// this one never constructs <see cref="JsonRecordStore"/> itself (docs/replaceable-services.md).
+/// </summary>
+public static class RecordStores
+{
+    /// <summary>A store of one JSON file per key under <paramref name="directory"/>.</summary>
+    public static IRecordStore InDirectory(string directory) => new JsonRecordStore(directory);
+}
+
 /// <summary>A store on disk: one JSON file per key under a directory, written whole on every save.</summary>
 [CreaturaService(typeof(IRecordStore))]
 public sealed class JsonRecordStore : IRecordStore

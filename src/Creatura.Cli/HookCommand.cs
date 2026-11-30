@@ -94,7 +94,7 @@ public sealed record HookEnvironment
     public IVesselSource? Vessel { get; init; }
 
     /// <summary>The mesh position, read once per session start; null when the mesh is not available.</summary>
-    public Func<Position?> Mesh { get; init; } = () => Position.FromTailscaleStatus(new PlatformVesselSource().MeshStatusJson());
+    public Func<Position?> Mesh { get; init; } = () => Position.FromTailscaleStatus(Creatura.Cells.Sqlite.CreaturaServices.Resolve<IVesselSource>().MeshStatusJson());
 
     /// <summary>(repo, branch) of a folder, or nulls when it is not a git work tree.</summary>
     public Func<string, (string? Repo, string? Branch)> Git { get; init; } = HookCommand.ReadGit;

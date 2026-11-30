@@ -2,7 +2,7 @@
 
   <!-- The work ledger in SQLite (docs/design-cells.md, "Slice 3"). Its own project so Creatura.Cells stays
        package-free: this is the one place the cells take packages. It also registers the default providers of the
-       outside-facing services (docs/replaceable-services.md), which needs the DI abstractions. -->
+       outside-facing services in a container (docs/replaceable-services.md), which needs Microsoft.Extensions.DependencyInjection. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,7 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.14" />
   </ItemGroup>
 
   <ItemGroup>
