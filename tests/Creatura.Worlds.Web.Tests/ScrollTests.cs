@@ -145,6 +145,22 @@ public class ScrollBrowserTests(DemoFixture demo) : IClassFixture<DemoFixture>
     }
 
     [BrowserFact]
+    public async Task AScrollWithADistanceMovesExactlyThatFarAndAZeroDistanceIsRefused()
+    {
+        await using var world = await OpenLong();
+        Assert.True(world.Act(WebTools.ScrollDown, "700").Succeeded);
+        Assert.Equal(700, world.Current.ScrollY);
+        Assert.True(world.Act(WebTools.ScrollUp, "300").Succeeded);
+        Assert.Equal(400, world.Current.ScrollY);
+        Assert.True(world.Act(WebTools.ScrollUp, "900").Succeeded);
+        Assert.Equal(0, world.Current.ScrollY);
+
+        var refused = world.Act(WebTools.ScrollDown, "0");
+        Assert.False(refused.Succeeded);
+        Assert.Equal(0, world.Current.ScrollY);
+    }
+
+    [BrowserFact]
     public async Task AtTheTopAndTheBottomAScrollSucceedsAndDoesNotMove()
     {
         await using var world = await OpenLong();

@@ -104,7 +104,7 @@ public sealed record WebWorldOptions
     /// <summary>How long the world waits for the page to go quiet after an action.</summary>
     public int SettleMs { get; init; } = 2000;
 
-    /// <summary>How far one <c>scroll_down</c> or <c>scroll_up</c> moves the viewport, in CSS pixels: always this, never more (<see cref="WebScroll"/>).</summary>
+    /// <summary>How far a <c>scroll_down</c> or <c>scroll_up</c> with no distance moves the viewport, in CSS pixels (<see cref="WebActions.Scroll"/>).</summary>
     public int ScrollStep { get; init; } = WebScroll.DefaultStep;
 
     /// <summary>The visible text is cut here.</summary>
@@ -392,10 +392,14 @@ public sealed class WebWorld : ITickedWorld, IAsyncDisposable
                     break;
                 case WebTools.ScrollDown or WebTools.ScrollUp:
                     // A scroll moves the viewport and nothing else: it is not judged by what the page says.
-                    var moved = await ScrollAsync(toolId == WebTools.ScrollDown).ConfigureAwait(false);
+                    // The payload, when there is one, is the distance in pixels; without one the world's step.
+                    ScrollAction scroll;
+                    try { scroll = WebActions.Scroll(toolId, payload, _options.ScrollStep)!; }
+                    catch (ArgumentException e) { return new ActionOutcome(toolId, false, [], e.Message); }
+                    var moved = await scroll.ExecuteAsync(new PlaywrightScrollPage(_page), cancellationToken).ConfigureAwait(false);
                     await SettleAsync().ConfigureAwait(false);
                     await RefreshAsync(cancellationToken).ConfigureAwait(false);
-                    return new ActionOutcome(toolId, true, [], moved);
+                    return new ActionOutcome(toolId, true, [], moved.Message);
                 default:
                     var control = before.ById(toolId)!;
                     if (control.Kind != ControlKind.Click && payload is null) return new ActionOutcome(toolId, false, [], control.Kind == ControlKind.Type ? "nothing to type" : "no option named");
@@ -456,24 +460,6 @@ public sealed class WebWorld : ITickedWorld, IAsyncDisposable
 
         await RefreshAsync(cancellationToken).ConfigureAwait(false);
         return true;
-    }
-
-    /// <summary>
-    /// Moves the viewport one step (<see cref="WebWorldOptions.ScrollStep"/>) down or up, at once (no smooth scrolling, so
-    /// the offset read after is the one asked for). At the top or the bottom it stays where it is: a success that says so.
-    /// </summary>
-    private async Task<string> ScrollAsync(bool down)
-    {
-        var at = await _page.EvaluateAsync<int[]>(
-            "() => [Math.round(window.scrollY), Math.max(0, Math.round((document.scrollingElement || document.documentElement).scrollHeight - window.innerHeight))]").ConfigureAwait(false);
-        var (from, max) = (at[0], at[1]);
-        var to = WebScroll.Next(from, max, _options.ScrollStep, down);
-        if (to == from)
-            return down
-                ? string.Create(CultureInfo.InvariantCulture, $"already at the bottom ({from} px): the page did not move")
-                : string.Create(CultureInfo.InvariantCulture, $"already at the top ({from} px): the page did not move");
-        await _page.EvaluateAsync("y => window.scrollTo({ top: y, left: window.scrollX, behavior: 'instant' })", to).ConfigureAwait(false);
-        return string.Create(CultureInfo.InvariantCulture, $"scrolled {(down ? "down" : "up")} to {to} px of {max}");
     }
 
     /// <summary>Clicks, fills or chooses on the element the observation stamped for this control.</summary>

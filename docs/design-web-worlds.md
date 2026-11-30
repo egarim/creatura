@@ -286,9 +286,17 @@ the tools every tick, next to `back` and `wait`, once each; a persona says them 
 (`scroll_up`, `scroll up`), and an offline script as a line `scroll_down` or `scroll_up`. They promise nothing and
 are not judged by what the page says: a scroll moves the viewport and nothing else.
 
-- **A fixed step, deterministic.** One scroll moves the viewport exactly `WebWorldOptions.ScrollStep` CSS pixels
+- **The actions and their catalogue.** The deterministic actions are `ScrollDown(distance)` and `ScrollUp(distance)`
+  (`ScrollActions.cs`), each taking a positive distance in CSS pixels (zero or less is refused). The web world's
+  action catalogue, `WebActions.Catalog`, names them `ScrollDown` and `ScrollUp` (next to `Back` and `Wait`) and
+  maps them to the tools `scroll_down` and `scroll_up`. An action runs against an `IScrollPage`: the browser's
+  (`PlaywrightScrollPage`), or a fake in the tests. It returns a `ScrollObservation` with `scrollY` before and
+  after, and each control's top and bottom relative to the viewport, and whether the viewport shows it.
+  `ScrollActionTests` checks them on a fake page with a 600 px viewport and a control at y=800.
+- **A distance, or a fixed step, deterministic.** The tool's payload is the distance (`Act("scroll_down", "800")`);
+  without one, a scroll moves the viewport exactly `WebWorldOptions.ScrollStep` CSS pixels
   (default 400, half the smallest demo viewport's height, so nothing is jumped over), down or up from where it is
-  now. The new offset is arithmetic (`WebScroll.Next`), not a wheel event: the world reads the offset and the
+  now. The new offset is arithmetic (`ScrollAction.Target`), not a wheel event: the world reads the offset and the
   furthest the page goes, computes the target, and calls `scrollTo` with `behavior: 'instant'`, so a page with
   smooth scrolling still lands at once. From the same offset the same scrolls always end at the same offset, and
   N `scroll_down` then N `scroll_up` come back to where they started (0 at the top) unless an edge was hit.
