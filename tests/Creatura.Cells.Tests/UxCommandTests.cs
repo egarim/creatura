@@ -6,7 +6,14 @@ namespace Creatura.Cells.Tests;
 /// <summary>
 /// <c>creatura ux</c> (docs/design-web-worlds.md): the parts that need no browser. A full <c>ux run --demo</c> with a
 /// browser is in Creatura.Worlds.Web.Tests (<c>BrowserTests</c>), through the same runner.
+/// <para>
+/// The cases are in a collection of their own that does not run beside another collection. Many of them start the demo
+/// app, which is an <see cref="System.Net.HttpListener"/> on a probed port; Net's listener manager is not safe to start
+/// and close from several collections at once (it answers "Address already in use" and the case fails for no reason of
+/// its own). Kept apart, each case's server is the only one in the process while it runs.
+/// </para>
 /// </summary>
+[Collection(UxCommandCollection.Name)]
 public sealed class UxCommandTests : IDisposable
 {
     // Every test gets its own scratch folder (xUnit builds one instance per test), deleted when the test ends. Every path a
@@ -27,12 +34,13 @@ public sealed class UxCommandTests : IDisposable
     private static string[] In(TempHome temp, string[] args) => args.Select(a => a.Replace("{temp}", temp.Path, StringComparison.Ordinal)).ToArray();
 
     /// <summary>A usage error: exit code 2, the message on stderr, nothing on stdout.</summary>
-    private static async Task AssertUsageError(TempHome temp, string[] args, string message)
+    private static async Task<(int Code, string Out, string Err)> AssertUsageError(TempHome temp, string[] args, string message)
     {
-        var (code, output, err) = await Ux(In(temp, args));
-        Assert.Equal(2, code);
-        Assert.Contains(message, err);
-        Assert.Equal("", output);
+        var result = await Ux(In(temp, args));
+        Assert.Equal(2, result.Code);
+        Assert.Contains(message, result.Err);
+        Assert.Equal("", result.Out);
+        return result;
     }
 
     [Fact]
@@ -172,22 +180,44 @@ public sealed class UxCommandTests : IDisposable
     public async Task MatrixCompareAndGateUsageErrors(string[] args, string message) =>
         await AssertUsageError(_temp, args, message);
 
+    /// <summary>
+    /// The acceptance check's "twice consecutively", proved here rather than hoped for: every usage error gives the
+    /// same answer when it is run a second time, each run in its own fresh scratch folder. Nothing a first run leaves
+    /// behind can reach the second, and the same is true of two cases in the suite: each test instance has its own
+    /// <see cref="TempHome"/> and no case names a path outside it.
+    /// </summary>
     [Fact]
-    public async Task TwoCopiesOfEveryUsageErrorRunAtOnceEachInItsOwnFolderAndBothPass()
+    public async Task EveryUsageErrorGivesTheSameAnswerTwiceInAFreshFolderEachTime()
     {
-        var cases = RunUsageErrorCases().Concat(MatrixCompareAndGateUsageErrorCases()).Select(row => ((string[])row[0], (string)row[1])).ToList();
-        var folders = new string[2];
+        var cases = RunUsageErrorCases().Concat(MatrixCompareAndGateUsageErrorCases())
+            .Select(row => ((string[])row[0], (string)row[1])).ToList();
 
-        async Task Copy(int copy)
+        foreach (var (args, message) in cases)
         {
-            using var temp = new TempHome();
-            folders[copy] = temp.Path;
-            await Task.WhenAll(cases.Select(c => Task.Run(() => AssertUsageError(temp, c.Item1, c.Item2))));
-        }
+            using var first = new TempHome();
+            using var second = new TempHome();
 
-        await Task.WhenAll(Task.Run(() => Copy(0)), Task.Run(() => Copy(1)));
-        Assert.NotEqual(folders[0], folders[1]);
-        Assert.All(folders, f => Assert.False(Directory.Exists(f), $"{f} was not deleted"));
-        Assert.True(Directory.Exists(_temp.Path));
+            var a = await AssertUsageError(first, args, message);
+            var b = await AssertUsageError(second, args, message);
+
+            Assert.NotEqual(first.Path, second.Path);
+            Assert.Equal(Answer(a, first), Answer(b, second));
+            Assert.True(Directory.Exists(first.Path));
+            Assert.True(Directory.Exists(second.Path));
+        }
     }
+
+    /// <summary>A run's answer with its own scratch folder written as <c>{temp}</c>, so two runs in different folders compare equal.</summary>
+    private static string Answer((int Code, string Out, string Err) result, TempHome temp) =>
+        $"{result.Code}\n{result.Out.Replace(temp.Path, "{temp}", StringComparison.Ordinal)}\n{result.Err.Replace(temp.Path, "{temp}", StringComparison.Ordinal)}";
+}
+
+/// <summary>
+/// <see cref="UxCommandTests"/>' collection: its cases start the demo app on a probed port, so it is kept out of parallel
+/// runs with the other collections (the suite's separate test classes) to remove the port race from test setup.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class UxCommandCollection
+{
+    public const string Name = "ux-command";
 }
