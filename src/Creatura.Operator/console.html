@@ -99,6 +99,7 @@ button { cursor: pointer; }
 .pill.bad { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
 .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+a.pill.compare { color: var(--ink, inherit); text-decoration: none; }
 .pill.live { color: var(--ok); }
 .pill.live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; animation: pulse 2s infinite; }
 .tabs { display: flex; gap: 4px; padding: 10px 20px 0; flex-wrap: wrap; }
@@ -412,6 +413,8 @@ function thinking(text, key) {
   d.append(s, el("div", "body", text));
   return d;
 }
+// A run's Compare (U4), with this run on the left: the same address CompareScreen.Link gives.
+function compareLink(id) { return "/compare?left=" + encodeURIComponent(id); }
 function isSpeech(row) { return row.kind === "message" || row.act === "says"; }
 function renderRun(data) {
   const views = data.views; if (viewIndex >= views.length) viewIndex = 0;
@@ -432,6 +435,7 @@ function renderRun(data) {
   if (v.counts.blocked) pills.append(el("span", "pill warn", v.counts.blocked + " blocked"));
   if (v.counts.refused) pills.append(el("span", "pill bad", v.counts.refused + " refused"));
   if (v.ended) pills.append(el("span", "pill ok", "ended"));
+  if (entry) { const a = el("a", "pill compare", "Compare"); a.href = compareLink(entry.id); pills.append(a); }
 
   // Tabs: a pair's views, and a filter by cell
   const tabs = $("tabs"); tabs.textContent = "";

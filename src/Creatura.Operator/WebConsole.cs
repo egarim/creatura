@@ -105,6 +105,22 @@ public sealed class WebConsole : IAsyncDisposable
             var entry = _runs.Find(id);
             return entry is null ? Results.NotFound() : Results.Content(RunJson.Of(RunCatalog.Open(entry)).ToJsonString(), "application/json");
         });
+        _app.MapGet("/compare", (HttpContext context) =>
+        {
+            var left = context.Request.Query["left"].ToString();
+            var right = context.Request.Query["right"].ToString();
+            if (left.Length == 0 || right.Length == 0) return Results.Text("left and right are required", "text/plain; charset=utf-8", statusCode: StatusCodes.Status400BadRequest);
+            var leftEntry = _runs.Find(left);
+            if (leftEntry is null) return Results.Text("unknown run: " + left, "text/plain; charset=utf-8", statusCode: StatusCodes.Status404NotFound);
+            var rightEntry = _runs.Find(right);
+            if (rightEntry is null) return Results.Text("unknown run: " + right, "text/plain; charset=utf-8", statusCode: StatusCodes.Status404NotFound);
+
+            // The page's one form picks two runs and asks this route again.
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+            var page = CompareScreen.Page(RunSummary.Of(left, RunCatalog.Open(leftEntry)[0].Model), RunSummary.Of(right, RunCatalog.Open(rightEntry)[0].Model),
+                _runs.List().Select(r => r.Id));
+            return Results.Content(page, "text/html; charset=utf-8");
+        });
         _app.MapGet("/api/cell/{cell}", (string cell) =>
         {
             var row = Fleet().Rows.FirstOrDefault(r => r.Cell == cell);

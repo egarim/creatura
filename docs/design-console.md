@@ -120,6 +120,25 @@ One table over matrix reports, bench results and two-creatures summaries; rating
 - U4.1 The three report kinds load into one table with the same columns; a missing value is blank, not zero.
 - U4.2 Sorting by any column is stable and Enter opens the row's Run.
 
+### U4: Compare
+
+The first Compare built is two runs of the catalog side by side, on the page. `GET /compare?left=<id>&right=<id>`
+reads both runs through the run catalog (the same ids as `/api/run/<id>`, nothing else is read) and answers with an
+HTML page: two selects named `left` and `right` whose options are every run id of the catalog, sorted, and a table
+whose header row is `Field`, the left id, the right id. `CompareScreen.Render` (`src/Creatura.Operator/CompareScreen.cs`)
+draws the table; every id and value is HTML-escaped. The compared fields, one row each, in this order:
+
+- **Status**: `Running` with no end line, `Failed` when an end measure `allServed`, `success` or `passed` is false,
+  else `Completed`.
+- **Started** and **Finished**: the first and last `at` of the run's rows (blank when no row has one).
+- **Duration**: Finished minus Started.
+- **Turns**: the ticks that have rows, the judge's verdict tick not counted.
+- **Ledger entries**: the rows of ledger work, `claim`, `takeover` and `release`.
+
+A run on the page links to `/compare?left=<its id>`. Either id absent: 400, `left and right are required`; an id the
+catalog does not list: 404, `unknown run: <id>`. Checks: `tests/Creatura.Operator.Tests/CompareTests.cs`. The
+sortable table over matrix reports, bench results and two-creatures summaries above is still to come.
+
 ### Slice U5: the page
 
 The stream page gains the three views from the same JSON. Checks: U1.1, U3.1 and U4.1 pass against the page's
