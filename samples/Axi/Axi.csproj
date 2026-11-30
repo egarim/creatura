@@ -8,5 +8,11 @@
   <ItemGroup>
     <!-- AXI with Creatura (docs/design-axi.md, slice C): the virtual TikTok and its users come from Worlds. No package. -->
     <ProjectReference Include="../../src/Creatura.Worlds/Creatura.Worlds.csproj" />
+    <!-- AXI slice 1 (SliceOne.cs): the Singular sample app's agent runs on the Agent Framework host. -->
+    <ProjectReference Include="../../src/Creatura.Hosts.AgentFramework/Creatura.Hosts.AgentFramework.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Where slice 1 writes runs/latest by default, whatever the working directory. -->
+    <AssemblyMetadata Include="AxiProjectDirectory" Value="$(MSBuildProjectDirectory)" />
   </ItemGroup>
 </Project>

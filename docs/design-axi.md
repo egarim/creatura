@@ -106,6 +106,60 @@ It runs the first vertical slice on the virtual TikTok world:
 
 If an app owner later needs these translations as a library, they move out of the sample then, not before.
 
+## Slice 1 against a Singular sample app (slice F, #69)
+
+`samples/Axi/SliceOne.cs`, reached with `--proposal`: one task proposal, read from a JSON file, against the **Singular
+sample app** (`SingularSampleApp`, in process and offline), which declares one capability candidate, `arithmetic`. The
+sample creates an `AgentFrameworkHost` with the Singular agent (`SingularAgent`: the app's capability as a Creatura
+world, run by `ControlledAgent` from `Creatura.Hosts.AgentFramework`, the planner in the model's seat) and subscribes to
+its AXI agent events (`host.AgentEvent += …`). The control layer judges the call the usual way: the result counts only
+when the app's registry gained `result.ready`. Slice 1 only: one proposal, one candidate, no negotiation.
+
+The invocation, from the repository root:
+
+```
+dotnet run --project samples/Axi -- --proposal samples/Axi/inputs/task-proposal.json
+```
+
+`--out <dir>` writes somewhere else than `samples/Axi/runs/latest` (the default, whatever the working directory; each
+run replaces it; `runs/` is not committed). Exit codes: **0** accepted with a result; **1** rejected (a capability the app
+does not offer) or no result; **2** a missing file or an invalid proposal, with one line per problem on stderr, each
+naming its field (`missing required field: proposalId`).
+
+**Input**, `samples/Axi/inputs/task-proposal.json`. Every field is required; `task.operation` is `add`, `subtract` or
+`multiply`; `a` and `b` are JSON numbers.
+
+```json
+{"type":"task-proposal","proposalId":"p-001","capability":"arithmetic","task":{"operation":"add","a":2,"b":3}}
+```
+
+**The capability candidate** the app offers (printed on stdout first):
+
+```json
+{"candidateId":"c-arithmetic","capability":"arithmetic","schemaVersion":"axi-slice1/v1","type":"capability-candidate","operations":["add","subtract","multiply"]}
+```
+
+**Output 1**, `samples/Axi/runs/latest/outcome.json`: one object. `status` is `accepted` or `rejected`; `result` is
+absent when there is none, and `reason` says why (`capability.unknown`, `no-result`).
+
+```json
+{"outcomeId":"o-p-001","proposalId":"p-001","status":"accepted","result":5,"type":"outcome","capability":"arithmetic","candidateId":"c-arithmetic","goalReached":true}
+```
+
+**Output 2**, `samples/Axi/runs/latest/agent-events.jsonl`: one agent event per line, in order (`sequence`). The event
+types are `task-received`, `task-accepted` or `task-rejected`, one `tool-completed` / `tool-failed` / `tool-lied` per
+call the control layer judged (`detail` is the tool), and `outcome-produced` (`detail` is the status).
+
+```json
+{"sequence":1,"eventType":"task-received","proposalId":"p-001","capability":"arithmetic","type":"agent-event"}
+{"sequence":2,"eventType":"task-accepted","proposalId":"p-001","capability":"arithmetic","candidateId":"c-arithmetic","type":"agent-event"}
+{"sequence":3,"eventType":"tool-completed","proposalId":"p-001","capability":"arithmetic","candidateId":"c-arithmetic","detail":"arithmetic.add","type":"agent-event"}
+{"sequence":4,"eventType":"outcome-produced","proposalId":"p-001","capability":"arithmetic","candidateId":"c-arithmetic","detail":"accepted","type":"agent-event"}
+```
+
+The checks are `tests/Creatura.Axi.Tests` (`dotnet test tests/Creatura.Axi.Tests`): the shapes round-trip, the host
+publishes its events to a subscriber, and the sample run from the repository root writes these two files.
+
 ## The sample world: a virtual TikTok (slice B, #64)
 
 *Design added 2026-11-12 with the owner. It takes its shape from what one creator (ayoships, a widely shared reel) says he captured from TikTok's iOS app on his own phone: per-video recommendation scores, device and context variables, counters over time windows, and an on-device rule that switches to a live stream when the user skims. That is one person's reading, not a confirmed description of TikTok, so it is a source of ideas for our own world, never a copy of TikTok's system. Our numbers are our own seeds.*
