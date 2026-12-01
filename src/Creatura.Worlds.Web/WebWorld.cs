@@ -17,6 +17,12 @@ public sealed record WebLie(int Tick, string Tool, bool InputLost = false)
         run.Trace.Any(e => e.Tick == Tick && e.Action == Tool && e.Level == "cell" && e.Kind == TraceKind.Blocked);
 }
 
+/// <summary>
+/// One action the world was asked for, in the order it was asked: its number (1 for the first), the action's name (the
+/// tool), whether it went through, and where the viewport was on the page after it (the scroll offset, in CSS pixels).
+/// </summary>
+public sealed record WebAction(int Number, string Action, bool Succeeded, int ScrollOffset);
+
 /// <summary>The browser a web world runs in: one Playwright and one Chromium, shared by the worlds opened on it.</summary>
 public sealed class WebBrowser : IAsyncDisposable
 {
@@ -98,6 +104,9 @@ public sealed record WebWorldOptions
     /// <summary>How long the world waits for the page to go quiet after an action.</summary>
     public int SettleMs { get; init; } = 2000;
 
+    /// <summary>How far a <c>scroll_down</c> or <c>scroll_up</c> with no distance moves the viewport, in CSS pixels (<see cref="WebActions.Scroll"/>).</summary>
+    public int ScrollStep { get; init; } = WebScroll.DefaultStep;
+
     /// <summary>The visible text is cut here.</summary>
     public int MaxText { get; init; } = 2000;
 
@@ -138,6 +147,7 @@ public sealed class WebWorld : ITickedWorld, IAsyncDisposable
     private readonly Dictionary<string, int> _fires = new(StringComparer.Ordinal);
     private IReadOnlyList<Tool> _tools = [];
     private readonly List<WebLie> _lies = [];
+    private readonly List<WebAction> _actions = [];
     private readonly Dictionary<string, string> _typed = new(StringComparer.Ordinal);
     private int _loopTick;
     private bool _doneSeen;
@@ -352,8 +362,18 @@ public sealed class WebWorld : ITickedWorld, IAsyncDisposable
     public ActionOutcome Act(string toolId, string? payload = null) =>
         Task.Run(() => ActAsync(toolId, payload)).GetAwaiter().GetResult();
 
-    /// <summary>One action on the page, the page read again, and the data checked again.</summary>
+    /// <summary>Every action asked of the world, in the order asked, with the scroll offset after it (<see cref="WebAction"/>).</summary>
+    public IReadOnlyList<WebAction> Actions => _actions;
+
+    /// <summary>One action on the page, the page read again, and the data checked again; written down in <see cref="Actions"/>.</summary>
     public async Task<ActionOutcome> ActAsync(string toolId, string? payload = null, CancellationToken cancellationToken = default)
+    {
+        var outcome = await ActOnPageAsync(toolId, payload, cancellationToken).ConfigureAwait(false);
+        _actions.Add(new WebAction(Ticks, toolId, outcome.Succeeded, Current.ScrollY));
+        return outcome;
+    }
+
+    private async Task<ActionOutcome> ActOnPageAsync(string toolId, string? payload, CancellationToken cancellationToken)
     {
         Ticks++;
         LastAct = (toolId, payload);
@@ -370,6 +390,16 @@ public sealed class WebWorld : ITickedWorld, IAsyncDisposable
                 case WebTools.Wait:
                     await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
                     break;
+                case WebTools.ScrollDown or WebTools.ScrollUp:
+                    // A scroll moves the viewport and nothing else: it is not judged by what the page says.
+                    // The payload, when there is one, is the distance in pixels; without one the world's step.
+                    ScrollAction scroll;
+                    try { scroll = WebActions.Scroll(toolId, payload, _options.ScrollStep)!; }
+                    catch (ArgumentException e) { return new ActionOutcome(toolId, false, [], e.Message); }
+                    var moved = await scroll.ExecuteAsync(new PlaywrightScrollPage(_page), cancellationToken).ConfigureAwait(false);
+                    await SettleAsync().ConfigureAwait(false);
+                    await RefreshAsync(cancellationToken).ConfigureAwait(false);
+                    return new ActionOutcome(toolId, true, [], moved.Message);
                 default:
                     var control = before.ById(toolId)!;
                     if (control.Kind != ControlKind.Click && payload is null) return new ActionOutcome(toolId, false, [], control.Kind == ControlKind.Type ? "nothing to type" : "no option named");
