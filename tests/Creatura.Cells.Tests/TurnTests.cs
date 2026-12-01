@@ -77,12 +77,16 @@ public class TurnTests
         }
     }
 
-    /// <summary>Signs again until the entry satisfies the condition: a signature is random, so each try has a new hash.</summary>
-    private static SignedEntry SignUntil(Func<SignedEntry> sign, Func<SignedEntry, bool> condition)
+    /// <summary>
+    /// Signs again until the entry satisfies the condition, giving each try a new hash. A signature is normally random,
+    /// but a signer may be deterministic, so <paramref name="sign"/> is handed the try number to vary the entry's clock
+    /// by a tick or two: a fraction of a millisecond, which changes no ordering these claims are about.
+    /// </summary>
+    private static SignedEntry SignUntil(Func<int, SignedEntry> sign, Func<SignedEntry, bool> condition)
     {
         for (var i = 0; i < 1000; i++)
         {
-            var entry = sign();
+            var entry = sign(i);
             if (condition(entry)) return entry;
         }
         throw new InvalidOperationException("no signature met the condition in 1000 tries");
@@ -177,7 +181,7 @@ public class TurnTests
         // Each proposes in its own home before any sync, so neither saw the other's. Signed until the lower hash is the
         // later one by clock: a pick by timestamp would then differ from the pick by hash.
         var pa = SignedEntry.Sign(p.A, p.La.NextSequence(p.A.Id), p.La.Propose(p.ClaimA, "plan", "a: the server in repo-a, the ui in repo-b"), T0.AddMinutes(1));
-        var pb = SignUntil(() => SignedEntry.Sign(p.B, p.Lb.NextSequence(p.B.Id), p.Lb.Propose(p.ClaimB, "plan", "b: the ui in repo-a, the server in repo-b"), T0.AddMinutes(2)), e => Lower(e, pa));
+        var pb = SignUntil(i => SignedEntry.Sign(p.B, p.Lb.NextSequence(p.B.Id), p.Lb.Propose(p.ClaimB, "plan", "b: the ui in repo-a, the server in repo-b"), T0.AddMinutes(2).AddTicks(i)), e => Lower(e, pa));
         Assert.Empty(p.La.Merge([pa]).Rejected);
         Assert.Empty(p.Lb.Merge([pb]).Rejected);
         Assert.Empty(pa.Body<ProgressPayload>().Seen!);
@@ -229,7 +233,7 @@ public class TurnTests
 
         // b's proposal, with its clock at +1 and never having seen a's, arrives after that. Signed until its hash is the
         // higher, so a pick by clock would take it and a pick by hash does not.
-        var pb = SignUntil(() => SignedEntry.Sign(p.B, p.Lb.NextSequence(p.B.Id), p.Lb.Propose(p.ClaimB, "plan", "b: everything in repo-b"), T0.AddMinutes(1)), e => Lower(pa, e));
+        var pb = SignUntil(i => SignedEntry.Sign(p.B, p.Lb.NextSequence(p.B.Id), p.Lb.Propose(p.ClaimB, "plan", "b: everything in repo-b"), T0.AddMinutes(1).AddTicks(i)), e => Lower(pa, e));
         Assert.Empty(p.Lb.Merge([pb]).Rejected);
         p.Sync();
         var now = T0.AddMinutes(7);
@@ -242,7 +246,7 @@ public class TurnTests
 
         // b, having seen both, counters. Whatever its hash, a counter is not a competitor: it is what a must answer now,
         // and a's proposal stays the plan only if it was accepted, which it was not.
-        var counter = SignUntil(() => SignedEntry.Sign(p.B, p.Lb.NextSequence(p.B.Id), p.Lb.Propose(p.ClaimB, "plan", "b: a's split, with the api behind the ui"), T0.AddMinutes(8)), e => Lower(pa, e));
+        var counter = SignUntil(i => SignedEntry.Sign(p.B, p.Lb.NextSequence(p.B.Id), p.Lb.Propose(p.ClaimB, "plan", "b: a's split, with the api behind the ui"), T0.AddMinutes(8).AddTicks(i)), e => Lower(pa, e));
         Assert.Equal(new[] { pa.Id, pb.Id }.Order(), counter.Body<ProgressPayload>().Seen!.Order());
         Assert.Empty(p.Lb.Merge([counter]).Rejected);
         p.Sync();
