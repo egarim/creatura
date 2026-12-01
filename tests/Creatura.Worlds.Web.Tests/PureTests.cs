@@ -156,7 +156,7 @@ public class WebToolsTests
     {
         var task = DemoFiles.Adapter().Task(null);
         var tools = WebTools.For(ObservationTests.Screen(), task);
-        Assert.Equal(["textbox-note", "button-save", "button-save-2", "combobox-colour", "link-5", "back", "wait"], tools.Select(t => t.Id));
+        Assert.Equal(["textbox-note", "button-save", "button-save-2", "combobox-colour", "link-5", "back", "wait", "scroll_down", "scroll_up"], tools.Select(t => t.Id));
 
         var note = tools[0];
         Assert.Equal("type", note.Kind);

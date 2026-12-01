@@ -38,7 +38,7 @@ A real plugin on this model exists since 2026-11-11: the bestiary's reel-studio 
 
 ## Decisions
 
-1. **AXI is a vocabulary, not a component, on this side.** Creatura keeps its own names everywhere. AXI's names appear only in the example's JSON and in the glossary above. There is no AXI object model inside Creatura and nothing to keep in sync. *Amended by T-CRE-13 (2026-11-30):* the Agent Framework host now carries four small AXI types and the flow that joins them (see "The AXI flow on the Agent Framework host" below); the Core and the other hosts still have none.
+1. **AXI is a vocabulary, not a component, on this side.** Creatura keeps its own names everywhere. AXI's names appear only in the example's JSON and in the glossary above. There is no AXI object model inside Creatura and nothing to keep in sync. *Amended by T-CRE-13:* the Agent Framework host carries four small AXI records, a recorder and a middleware in `Creatura.Hosts.AgentFramework.Axi` (see "The AXI records on the Agent Framework host" below); the Core and the other hosts still have none.
 2. **AXI does not steer Creatura's agents.** §20 is already the control layer's job. AXI reads those signals as events and may propose; the regulators decide.
 3. **The two frameworks share four JSON shapes,** not a C# package: capability candidate, task proposal, agent event, outcome. This avoids a dependency between the frameworks and the licence mismatch (Creatura is PolyForm Noncommercial; Singular is a separate product).
 4. **The outcome shape keeps Creatura's verdicts.** AXI's list (succeeded, cancelled, failed) has no "lied". The virtual TikTok is about exactly that gap, so the outcome carries *reported* and *confirmed* separately; mapping a lie to "succeeded" would lose the signal.
@@ -83,39 +83,32 @@ Event kinds: `task.started`, `plan.generated`, `tool.started`, `tool.completed`,
 `tool.lied` and the `reported` / `confirmed` split are Creatura's additions: without them a lie reads as a success.
 Outcome status: `succeeded`, `failed`, `cancelled`, `handed-off`.
 
-## The AXI flow on the Agent Framework host (T-CRE-13)
+## The AXI records on the Agent Framework host (T-CRE-13, #62)
 
-`src/Creatura.Hosts.AgentFramework/Axi/` holds four public types in the namespace `Creatura.Hosts.AgentFramework.Axi`,
-and the flow that joins them. They are in-process records for a host that proposes work and reports how it ended; the
-`axi/v1` wire envelope above is unchanged, and `samples/Axi` does not use them.
+The namespace `Creatura.Hosts.AgentFramework.Axi` (`src/Creatura.Hosts.AgentFramework/Axi/`) gives the Microsoft
+Agent Framework host in-process AXI records, a recorder and a middleware that records an agent run. It does not
+change the `axi/v1` envelope above, `samples/Axi` does not use it, and no other host has it.
 
-| type | fields (JSON name) | what it is |
-|---|---|---|
-| `AxiCapabilityCandidate` | `Name` (`name`), `Description` (`description`) | a capability the agent offers to take on |
-| `AxiTaskProposal` | `Id` (`id`), `Capability` (`capability`), `Payload` (`payload`, a `JsonElement`) | a task proposed for a capability, with its input as JSON |
-| `AxiAgentEvent` | `EventType` (`eventType`: `CapabilityProposed`, `TaskProposed`, `OutcomeRecorded`), `Data` (`data`) | what happened, and the record it is about |
-| `AxiOutcome` | `ProposalId` (`proposalId`), `Capability` (`capability`), `Success` (`success`), `Notes` (`notes`) | how a proposed task ended |
+| type | properties (JSON name in camelCase) |
+|---|---|
+| `CapabilityCandidate` | `Id`, `Name`, `Description`, `InputSchema`, `OutputSchema` |
+| `TaskProposal` | `ProposalId`, `AgentId`, `CapabilityId`, `Reason`, `CreatedAtUtc` |
+| `AgentEvent` | `EventId`, `ProposalId`, `EventType`, `PayloadJson`, `Sequence`, `TimestampUtc` |
+| `Outcome` | `ProposalId`, `Status` (`completed` or `failed`), `Summary`, `ResultJson`, `StartedAtUtc`, `FinishedAtUtc`; `IsSuccess` is `Status == "completed"` and is not serialized |
 
-`new AxiTaskProposal("p1", "summarize", JsonDocument.Parse("{\"text\":\"hello\"}").RootElement)` serializes with
-`System.Text.Json` as `{"id":"p1","capability":"summarize","payload":{"text":"hello"}}`.
+All four are records that round-trip through `System.Text.Json.JsonSerializer` with its default options; for example a
+`TaskProposal` serializes with a `proposalId` property and an `AgentEvent` with an `eventType` property.
 
-**The flow.** `AxiAgentHost` runs it; `ControlledAgent` exposes one as `Axi` (shared with the copies `WithTask` makes)
-and forwards `ProposeCapability` and `ProposeTask` to it.
+- **`AxiRecorder`** keeps every record added with `Add` in memory, in order (`Entries`). `GetProposal(id)` returns
+  the proposal with that id and the events and outcomes that name it (an `AxiProposalRecord`), or null.
+- **`AxiAgentMiddleware(recorder, proposalId, clock?)`** wraps one run: `RunAsync(run, cancellationToken)` records an
+  `AgentEvent` with `EventType = "started"` before calling `run`, then an `Outcome` with `Status = "completed"` when
+  it returns, or `Status = "failed"` (the exception's message as `Summary`) when it throws, and rethrows.
 
-1. `ProposeCapability(candidate)` records the candidate in `Capabilities` and emits `CapabilityProposed` with the
-   candidate as `Data`.
-2. `RegisterHandler(capability, handler)` names the code that runs tasks for a capability; the handler takes the
-   proposal and returns its output as text.
-3. `ProposeTask(proposal)` emits `TaskProposed` with the proposal as `Data`, then runs the handler registered for
-   `proposal.Capability`, records an `AxiOutcome` in `Outcomes`, emits `OutcomeRecorded` with it, and returns it.
-   A handler that returns gives `Success == true` and its output as `Notes`; no handler gives `Success == false` and
-   "no handler registered for capability '…'"; a handler that throws gives `Success == false` and the exception's
-   message (the exception does not escape).
-
-Every event goes to `Events` in order and is raised on `EventRaised`. The flow proposes and records; it does not change
-a regulator, a permission or what the control layer offers the model (decision 2 holds). Its tests are
-`tests/Creatura.Hosts.AgentFramework.Axi.Tests` (`dotnet test` on that project); `Creatura.Hosts.AgentFramework.Tests`
-links the same file so the solution's run covers it.
+They record and nothing else: no network, no model call, and nothing here changes a regulator, a permission or what
+the control layer offers the model (decision 2 holds). The tests are `AxiTests` in
+`tests/Creatura.Hosts.AgentFramework.Tests`, namespace `Creatura.Hosts.AgentFramework.Axi.Tests`:
+`dotnet test Creatura.slnx --filter "FullyQualifiedName~Creatura.Hosts.AgentFramework.Axi"`.
 
 ## The example: samples/Axi (slice C, #66)
 
@@ -139,6 +132,69 @@ It runs the first vertical slice on the virtual TikTok world:
 7. The outcome goes back and progress is re-evaluated on the next tick.
 
 If an app owner later needs these translations as a library, they move out of the sample then, not before.
+
+## Slice 1 against a Singular sample app (slice F, #69)
+
+`samples/Axi/SliceOne.cs`, reached with `--slice1`: the **Singular sample app** (`SingularSampleApp`, in process and
+offline) offers one capability candidate, `singular.sample` (add, subtract or multiply two numbers), to the configured
+agent (`agent-1` unless `--agent`). `AxiSlice1Runner.RunAsync(candidate)` stands for Singular's proposal step: it proposes
+one task for the candidate and hands it to the **Application Framework host side** (`AgentFrameworkHost`), which runs it
+with the Singular agent (`SingularAgent`: the app's capability as a Creatura world, run by `ControlledAgent` from
+`Creatura.Hosts.AgentFramework`, the planner in the model's seat) and publishes AXI agent events to its subscribers
+(`host.AgentEvent += …`). The control layer judges the call the usual way: the task is accepted only when the app's
+registry gained `result.ready`. The host serves one agent: a candidate offered to another agent, a capability the app
+does not offer or an operation it does not know is rejected, and the reason is the rationale. Slice 1 only: one task per
+candidate, no negotiation. No file and no network reach this path; the command line is the only input.
+
+The invocation, from the repository root:
+
+```
+dotnet run --project samples/Axi -- --slice1 [--agent agent-1] [--out <dir>]
+```
+
+It prints each candidate, its task proposal, the agent events and the final outcome as JSON lines, then
+`Slice 1 complete`, and exits **0**; **1** when an outcome was rejected (the rationales on stderr, no `Slice 1 complete`);
+**2** on an unknown argument. It writes `samples/Axi/runs/latest/agent-events.jsonl` (one agent event per line) and
+`samples/Axi/runs/latest/outcome.json` (the final outcome), or the same two files under `--out <dir>`; each run replaces
+them; `runs/` is not committed.
+
+**The four JSON shapes.** Keys are camelCase; every key shown is required unless said otherwise, and a reader refuses
+unknown keys, a missing or empty id, and a timestamp that is not ISO-8601. Timestamps are written in UTC as
+`yyyy-MM-ddTHH:mm:ss.fffZ`. The fixtures in `tests/AxiSlice1/fixtures/` are these examples, and the suite `AxiSlice1`
+(`tests/Creatura.Hosts.AgentFramework.Tests/AxiSlice1.cs`) round-trips each.
+
+**Capability candidate**: exactly `candidateId`, `capability`, `agentId`, `timestamp`.
+
+```json
+{"candidateId":"c1","capability":"singular.sample","agentId":"agent-1","timestamp":"2026-11-30T09:00:00.000Z"}
+```
+
+**Task proposal**: exactly `taskId`, `candidateId`, `proposal` (`capability`, `operation`: `add`, `subtract` or
+`multiply`, `a` and `b`: JSON numbers) and `status`: `proposed` when the task goes to the host; `RunAsync` returns it with
+`accepted` or `rejected`.
+
+```json
+{"taskId":"t1","candidateId":"c1","proposal":{"capability":"singular.sample","operation":"add","a":2,"b":3},"status":"proposed"}
+```
+
+**Agent event**: `eventId` (a uuid), `type`, `timestamp`, `agentId` (the host's configured agent), `taskId`,
+`candidateId`. Per candidate the log holds exactly one `task.proposed` and then one `task.outcome`.
+
+```json
+{"eventId":"5b0f6c1e-2a43-4d8e-9a51-0c7d2f4e8b11","type":"task.proposed","timestamp":"2026-11-30T09:00:00.010Z","agentId":"agent-1","taskId":"t1","candidateId":"c1"}
+{"eventId":"9e2d7a40-6f1b-4c3a-8d25-71b0e9c4a6f3","type":"task.outcome","timestamp":"2026-11-30T09:00:00.250Z","agentId":"agent-1","taskId":"t1","candidateId":"c1"}
+```
+
+**Outcome**: `taskId`, `candidateId`, `agentId`, `accepted` (a boolean), `rationale` (a non-empty string), `timestamp`,
+and `result` (a number) only when there is one.
+
+```json
+{"taskId":"t1","candidateId":"c1","agentId":"agent-1","accepted":true,"rationale":"the control layer saw result.ready in the app registry: add(2, 3) = 5","timestamp":"2026-11-30T09:00:00.250Z","result":5}
+```
+
+The checks are the `AxiSlice1` suite in `tests/Creatura.Hosts.AgentFramework.Tests`, run by `dotnet test Creatura.slnx`:
+the candidate's shape, the proposal `RunAsync` returns, the event log per candidate, the outcome, the command in process
+and as a process, rejections, malformed input, and the fixtures' round trip.
 
 ## The sample world: a virtual TikTok (slice B, #64)
 
@@ -303,7 +359,7 @@ All of these are read from the records and the profiles after the runs by one sm
 
 ## What this note does not cover
 
-An `src/Creatura.Axi` project, an AXI object model beyond the Agent Framework host's four types (T-CRE-13), a new event bus, capability registry, approval system, planner, memory store or report format, any ML, and anything that lets AXI change a regulator, a permission, a system prompt or a safety rule.
+An `src/Creatura.Axi` project, an AXI object model beyond the Agent Framework host's records (T-CRE-13), a new event bus, capability registry, approval system, planner, memory store or report format, any ML, and anything that lets AXI change a regulator, a permission, a system prompt or a safety rule.
 
 ## Production side (Singular ADR-0108)
 

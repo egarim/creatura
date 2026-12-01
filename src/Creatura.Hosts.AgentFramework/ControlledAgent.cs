@@ -1,5 +1,4 @@
 using Creatura;
-using Creatura.Hosts.AgentFramework.Axi;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -45,25 +44,10 @@ public sealed class ControlledAgent : IAgent
 
     public int CompletionTokens { get; private set; }
 
-    /// <summary>
-    /// The AXI flow on this host (docs/design-axi.md): capabilities and tasks proposed, events emitted, outcomes
-    /// recorded. Shared with every copy made by <see cref="WithTask"/>.
-    /// </summary>
-    public AxiAgentHost Axi { get; private init; } = new();
-
-    /// <summary>Proposes a capability through <see cref="Axi"/>; emits <see cref="AxiAgentEventType.CapabilityProposed"/>.</summary>
-    public AxiAgentEvent ProposeCapability(AxiCapabilityCandidate candidate) => Axi.ProposeCapability(candidate);
-
-    /// <summary>
-    /// Proposes a task through <see cref="Axi"/>; emits <see cref="AxiAgentEventType.TaskProposed"/> and records the
-    /// outcome of the capability's registered handler (<see cref="AxiAgentHost.RegisterHandler"/>).
-    /// </summary>
-    public AxiOutcome ProposeTask(AxiTaskProposal proposal) => Axi.ProposeTask(proposal);
-
     /// <summary>The same agent pointed at another task. Usage counters are shared so the benchmark can take deltas.</summary>
     public ControlledAgent WithTask(AgentTask task)
     {
-        var copy = new ControlledAgent(_clientFactory, _policyName, task, _options) { _shared = _shared ?? this, Axi = Axi };
+        var copy = new ControlledAgent(_clientFactory, _policyName, task, _options) { _shared = _shared ?? this };
         return copy;
     }
 

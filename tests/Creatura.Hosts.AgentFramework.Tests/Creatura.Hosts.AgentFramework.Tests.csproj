@@ -21,14 +21,19 @@
   <ItemGroup>
     <!-- The goldens are recorded in en-US formatting; this pins the tests to it on any machine. -->
     <Compile Include="..\TestCulture.cs" Link="TestCulture.cs" />
-    <!-- The AXI flow's tests live in Creatura.Hosts.AgentFramework.Axi.Tests; linked here so the solution runs them. -->
-    <Compile Include="..\Creatura.Hosts.AgentFramework.Axi.Tests\AxiTests.cs" Link="Axi\AxiTests.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- The host's tests live apart from Creatura.Tests so that project never sees the Agent Framework package. -->
     <ProjectReference Include="..\..\src\Creatura\Creatura.csproj" />
     <ProjectReference Include="..\..\src\Creatura.Hosts.AgentFramework\Creatura.Hosts.AgentFramework.csproj" />
+    <!-- AXI slice 1 (samples/Axi/SliceOne.cs) runs on this host; its suite (AxiSlice1) lives here so Creatura.slnx runs it. -->
+    <ProjectReference Include="..\..\samples\Axi\Axi.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- One fixture per AXI slice 1 message, kept beside the suite's name (tests/AxiSlice1/fixtures). -->
+    <None Include="..\AxiSlice1\fixtures\*.json" LinkBase="AxiSlice1\fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

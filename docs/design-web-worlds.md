@@ -11,7 +11,9 @@ Singular adapter template (`samples/ux/singular-starter.adapter.json`, not run a
 design axis (`UxMemory`, `UxDesigns`, `--designs`, `--memory`); phase 2c's judge and summary writer (`UxJudge`,
 `UxSummary`, `creatura ux judge`); the rest of 2c, vision on the triggers and the stuck alarm in the loop (`UxStuckAlarm`,
 `limits.models.vision`, `--vision`); phase 3's barriers on the page (`dodge`, `cover`, `drop-letter`); record and replay
-(`UxRecorder`, `--record`, `tools/web-viewer`). `scroll` is still a design.
+(`UxRecorder`, `--record`, `tools/web-viewer`); the scroll actions `scroll_down` and `scroll_up` (`WebScroll`, see
+Viewports); the slow barrier on an injected clock and the lost-versus-wrong outcome of a write (`SlowBarrier`,
+`WriteAttempt`, below under Barriers).
 
 ## The problem
 
@@ -52,7 +54,7 @@ every other Creatura world asks.
 | uxkit | Creatura | in a web world |
 |---|---|---|
 | the page | the fact registry (`Facts`) | `page:<path>`, plus the task's done fact (`done:<task>`) while the app's data says so. The page's words are not facts: they are what the page *reports* |
-| the controls on screen | the tools this tick (`AvailableTools`) | one tool per control, rebuilt after every action, plus `back` and `wait` |
+| the controls on screen | the tools this tick (`AvailableTools`) | one tool per control, rebuilt after every action, plus `back`, `wait`, `scroll_down` and `scroll_up` |
 | an action | `Act(toolId, payload)` | click, fill or select on the element the persona saw; the payload is the text or the option |
 | what the page shows after it | the report (`ActionOutcome`) | succeeded unless the action failed or the page now shows error text the adapter names; the observation is one line of what changed |
 | `check(task)` | `EffectsLanded` and the goal | a control the task names as a *commit* (a save, a send) promises the done fact, and only the data grants it. A commit the page took and the data does not show is judged a **lie** |
@@ -275,8 +277,40 @@ screen now means the page refused it.
 
 An environment is a viewport (`width`, `height`) and `mobile` (Playwright's `IsMobile` and `HasTouch`), so the same
 task is run on a phone layout and a desktop one. The observation is read inside the viewport first: controls on
-screen come before controls below it, which are marked "below, scroll to reach". Phase 2: a `scroll` action, a
-device scale factor and a user agent per environment, and vision on the triggers.
+screen come before controls below it, which are marked "below, scroll to reach". Still to come: a device scale
+factor and a user agent per environment.
+
+### Scrolling (built)
+
+Two actions move the viewport so a persona can reach a control below it: `scroll_down` and `scroll_up`. They are in
+the tools every tick, next to `back` and `wait`, once each; a persona says them as `scroll_down` or `scroll down`
+(`scroll_up`, `scroll up`), and an offline script as a line `scroll_down` or `scroll_up`. They promise nothing and
+are not judged by what the page says: a scroll moves the viewport and nothing else.
+
+- **The actions and their catalogue.** The deterministic actions are `ScrollDown(distance)` and `ScrollUp(distance)`
+  (`ScrollActions.cs`), each taking a positive distance in CSS pixels (zero or less is refused). The web world's
+  action catalogue, `WebActions.Catalog`, names them `ScrollDown` and `ScrollUp` (next to `Back` and `Wait`) and
+  maps them to the tools `scroll_down` and `scroll_up`. An action runs against an `IScrollPage`: the browser's
+  (`PlaywrightScrollPage`), or a fake in the tests. It returns a `ScrollObservation` with `scrollY` before and
+  after, and each control's top and bottom relative to the viewport, and whether the viewport shows it.
+  `ScrollActionTests` checks them on a fake page with a 600 px viewport and a control at y=800.
+- **A distance, or a fixed step, deterministic.** The tool's payload is the distance (`Act("scroll_down", "800")`);
+  without one, a scroll moves the viewport exactly `WebWorldOptions.ScrollStep` CSS pixels
+  (default 400, half the smallest demo viewport's height, so nothing is jumped over), down or up from where it is
+  now. The new offset is arithmetic (`ScrollAction.Target`), not a wheel event: the world reads the offset and the
+  furthest the page goes, computes the target, and calls `scrollTo` with `behavior: 'instant'`, so a page with
+  smooth scrolling still lands at once. From the same offset the same scrolls always end at the same offset, and
+  N `scroll_down` then N `scroll_up` come back to where they started (0 at the top) unless an edge was hit.
+- **Edges.** The offset is held between 0 and the page's maximum (`scrollHeight - innerHeight`, 0 for a page that
+  fits). The last step down may be shorter and stops at the bottom. `scroll_up` at 0 and `scroll_down` at the
+  bottom are not failures: the action succeeds, the offset stays where it was, and the outcome says "already at the
+  top" or "already at the bottom". Nothing is thrown.
+- **The offset is observed and recorded.** The observation carries `ScrollY` and `MaxScrollY`. Every action the
+  world takes is written to `WebWorld.Actions` in the order it was asked (its number, the action's name, whether it
+  succeeded, the scroll offset after it); with `--record` a scroll's tick carries `scrollOffset`, and every frame
+  `scrollY`.
+- **The demo.** `GET /long` on the demo app is a page taller than any demo viewport with a button ("Reach me")
+  below the fold; `ScrollTests` scroll down to it, check its rectangle lies in the viewport, and click it.
 
 ## Barriers
 
@@ -294,6 +328,52 @@ rather than the network (below): a button that jumps away, a banner that covers 
 letter.
 The demo app can also lie by itself (`DemoApp.DropWrites`), with no barrier: the world must catch the app's own lies,
 not only the ones it injects, and the tests check both.
+
+### The slow barrier, on a clock of its own
+
+A `slow` barrier's wait is a `SlowBarrier`: the request enters, is held in steps until `delayMs` has passed on an
+`IBarrierClock`, and is released to the app. The world's clock is the machine's (`IBarrierClock.System`, one wait of
+the whole delay); a test hands in a clock that moves only when it is waited on and never sleeps. The waits are counted,
+not read off the clock, so a barrier always ends. Each step is told to a trace, in order: one `enter`, a `wait` per
+step, one `release`, and the app's write only after the release. With a delay of 3000 ms in steps of 1000 ms, a
+script that types "Buy milk", saves through the barrier and checks the data traces:
+
+```
+act type Buy milk at 0ms
+act save at 0ms
+enter save-slow at 0ms (3000ms left)
+wait save-slow at 0ms (3000ms left)
+wait save-slow at 1000ms (2000ms left)
+wait save-slow at 2000ms (1000ms left)
+release save-slow at 3000ms (0ms left)
+app stored "Buy milk" at 3000ms
+act check at 3000ms
+data holds "Buy milk"
+```
+
+`SlowBarrierTests` holds the run to exactly this, every time, and a barrier that released before it waited, waited
+after it released or let the write through before the release fails it. A minute of barrier runs in no wall time.
+`SlowBarrier_DelaysWriteByConfiguredDelay` moves a virtual clock by hand instead: a 50 ms barrier, a write submitted at
+t=0, not applied at t=49 ms, applied at t=50 ms.
+
+### A lost write and a wrong one
+
+A data check that does not hold says the write did not land, not why. `WriteAttempt(intended, acknowledged,
+stored).Classify()` says which of two causes it was, so a failed cell is put down to the right one:
+
+| acknowledged | the app's data holds | outcome | the cause |
+|---|---|---|---|
+| any | what was meant | `Landed` | none (an answer that went missing is not a lost write) |
+| no | nothing, or something else | `LostWrite` | the write never reached the app: the network, a `slow` barrier read too early |
+| yes | nothing | `LostWrite` | the app never saw it: a `lie` barrier |
+| yes | another value | `WrongWrite` | the app took it and keeps something else: the app (`DropWrites`), or the input (`drop-letter`) |
+
+For "Buy milk": with no acknowledgement and nothing stored, the outcome is `LostWrite` ("the write of "Buy milk" never
+reached the app: no acknowledgement came"), never a wrong value. Acknowledged and stored as "Bu milk", it is `WrongWrite`
+("wrong value: the app acknowledged "Buy milk" and stored "Bu milk""), never lost. A write read while the slow barrier
+still holds it is lost; read after the release, it landed. `WriteOutcomeTests` checks each row (`LostWrite_ClassifiesDroppedWrite`,
+`WrongWrite_ClassifiesIncorrectValue` and the rest). The judge, its rubric
+and its verdicts are unchanged: this tells the cause apart, it does not grade.
 
 ## Cost limits
 
@@ -662,7 +742,7 @@ the script judge's 15: two browser launches and the restart's patience.
 | 2c | the summary writer and the judge as seats; vision on the triggers; the stuck alarm in the loop | W21 to W25 (done); W10 and the judge against W9's person are still open |
 | 3 | barriers on the page: `dodge`, `cover`, `drop-letter` | W26 to W29 (done) |
 | R | record and replay of web runs: `--record`, `replay.jsonl` with a JPEG per screen, the viewer | W30 to W32 (done) |
-| 3+ | `scroll`, more page barriers (a modal, a slow render, a reordered list) | a design's catch rate per barrier, per viewport |
+| 3+ | more page barriers (a modal, a slow render, a reordered list) | a design's catch rate per barrier, per viewport |
 
 ## What this note does not cover
 
