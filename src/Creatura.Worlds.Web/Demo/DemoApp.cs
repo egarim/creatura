@@ -11,7 +11,8 @@ namespace Creatura.Worlds.Web;
 /// with no backend and no model. <c>GET /</c> is the page; <c>GET /api/notes</c> the notes; <c>POST /api/notes</c>
 /// adds one (<c>{"text": ...}</c>); <c>POST /api/reset</c> empties them; <c>POST /api/restart</c> stands for a restart
 /// that keeps the notes, and <c>POST /api/restart?forget=1</c> for one that loses them (a store that was never durable);
-/// <c>GET /?live=1</c> serves the page polling the list every second. With <see cref="DropWrites"/> the app itself
+/// <c>GET /?live=1</c> serves the page polling the list every second; <c>GET /long</c> is a page taller than any demo
+/// viewport with a button below the fold, for the scroll actions. With <see cref="DropWrites"/> the app itself
 /// lies: it answers a save with success and keeps nothing (the barrier <c>save-lies</c> does the same from the
 /// browser's side, without the app knowing).
 /// <para>
@@ -160,6 +161,9 @@ public sealed class DemoApp : IAsyncDisposable
                     }
 
                     break;
+                case ("GET", "/long"):
+                    await WriteAsync(response, 200, "text/html; charset=utf-8", DemoFiles.Long).ConfigureAwait(false);
+                    break;
                 case ("GET", "/login"):
                     await WriteAsync(response, 200, "text/html; charset=utf-8", DemoFiles.Login).ConfigureAwait(false);
                     break;
@@ -291,6 +295,9 @@ public static class DemoFiles
     public static string Page => WebWorld.Resource("demo/notes.html");
 
     public static string Login => WebWorld.Resource("demo/login.html");
+
+    /// <summary>A page taller than the viewport, with a button ("Reach me") below the fold.</summary>
+    public static string Long => WebWorld.Resource("demo/long.html");
 
     public static string Private => WebWorld.Resource("demo/private.html");
 

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Long page</title>
+  <style>
+    /* Smooth scrolling on purpose: the world's scroll must still land at once, on the step it asked for. */
+    html { scroll-behavior: smooth; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 0 1.5rem; }
+    h1 { margin: 0; height: 60px; line-height: 60px; }
+    .fold { height: 1600px; }
+    button { height: 40px; padding: 0 .9rem; font-size: 1rem; }
+    .tail { height: 1000px; }
+  </style>
+</head>
+<body>
+  <h1>Long page</h1>
+  <p class="fold">The control you need is further down.</p>
+  <button type="button" id="below">Reach me</button>
+  <p id="status" role="status"></p>
+  <p class="tail">The end of the page.</p>
+  <script>
+    document.getElementById('below').addEventListener('click', () => {
+      document.getElementById('status').textContent = 'Reached the control below the fold.';
+    });
+  </script>
+</body>
+</html>

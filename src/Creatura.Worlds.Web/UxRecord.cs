@@ -49,7 +49,7 @@ public sealed record UxRecordingHeader(string App, string Task, string Persona, 
 /// controls as the persona read them, the data's check then, and the image's file name; a <c>tick</c> for every action,
 /// naming the frame it was decided on (<c>saw</c>), the persona's answer in its own words, the control pressed and what
 /// was typed, the outcome, the control layer's verdict, whether the world told a lie on it, and the frame it led to
-/// (<c>now</c>); then every trace row and note; then <c>end</c>, the cell's own numbers. A reader must ignore what it
+/// (<c>now</c>); a <c>scroll_down</c> or <c>scroll_up</c> also carries the scroll offset it left the viewport at; then every trace row and note; then <c>end</c>, the cell's own numbers. A reader must ignore what it
 /// does not know, so later versions can add to it.
 /// <para>
 /// Each tick also carries <c>events</c> in the shape of <c>creatura.replay/1</c> (docs/replay-format.md), which is how
@@ -153,6 +153,7 @@ public sealed class UxRecorder : IAgentExtension
                 name = control?.Name,
                 number = control?.Number,
                 content,
+                scrollOffset = WebTools.IsScroll(tool.Id) ? _lastScreen?.ScrollY : null,
             },
             answer,
             outcome = new { succeeded = outcome.Succeeded, observation = outcome.Observation },
@@ -250,6 +251,7 @@ public sealed class UxRecorder : IAgentExtension
         title = screen.Title,
         path = screen.Path,
         text = screen.Text,
+        scrollY = screen.ScrollY,
         controls = screen.Controls.Select(c => new
         {
             number = c.Number,
