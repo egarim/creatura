@@ -107,19 +107,26 @@ public sealed class WebConsole : IAsyncDisposable
         });
         _app.MapGet("/compare", (HttpContext context) =>
         {
-            var left = context.Request.Query["left"].ToString();
-            var right = context.Request.Query["right"].ToString();
-            if (left.Length == 0 || right.Length == 0) return Results.Text("left and right are required", "text/plain; charset=utf-8", statusCode: StatusCodes.Status400BadRequest);
-            var leftEntry = _runs.Find(left);
-            if (leftEntry is null) return Results.Text("unknown run: " + left, "text/plain; charset=utf-8", statusCode: StatusCodes.Status404NotFound);
-            var rightEntry = _runs.Find(right);
-            if (rightEntry is null) return Results.Text("unknown run: " + right, "text/plain; charset=utf-8", statusCode: StatusCodes.Status404NotFound);
+            // Read-only: the two runs are read through the catalog, by id, and nothing is written. The page's one form
+            // (the Compare button) asks this route again with the two runs picked.
+            var a = context.Request.Query["a"].ToString();
+            var b = context.Request.Query["b"].ToString();
+            var runs = _runs.List();
+            var entryA = runs.FirstOrDefault(r => r.Id == a);
+            var entryB = runs.FirstOrDefault(r => r.Id == b);
+            string? error = null;
+            var status = StatusCodes.Status200OK;
+            if (a.Length == 0 && b.Length == 0)
+            {
+                // Nothing picked yet: the selects and the button only.
+            }
+            else if (a.Length == 0 || b.Length == 0) error = CompareScreen.MissingRun;
+            else if (a == b) error = CompareScreen.SameRun;
+            else if (entryA is null || entryB is null) (error, status) = ("unknown run: " + (entryA is null ? a : b), StatusCodes.Status404NotFound);
 
-            // The page's one form picks two runs and asks this route again.
+            var result = error is null && entryA is not null && entryB is not null ? RunCompare.Compare(entryA, entryB) : null;
             context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-            var page = CompareScreen.Page(RunSummary.Of(left, RunCatalog.Open(leftEntry)[0].Model), RunSummary.Of(right, RunCatalog.Open(rightEntry)[0].Model),
-                _runs.List().Select(r => r.Id));
-            return Results.Content(page, "text/html; charset=utf-8");
+            return Results.Content(CompareScreen.Page(runs, a, b, result, error), "text/html; charset=utf-8", statusCode: status);
         });
         _app.MapGet("/api/cell/{cell}", (string cell) =>
         {

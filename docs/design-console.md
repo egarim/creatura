@@ -122,22 +122,40 @@ One table over matrix reports, bench results and two-creatures summaries; rating
 
 ### U4: Compare
 
-The first Compare built is two runs of the catalog side by side, on the page. `GET /compare?left=<id>&right=<id>`
-reads both runs through the run catalog (the same ids as `/api/run/<id>`, nothing else is read) and answers with an
-HTML page: two selects named `left` and `right` whose options are every run id of the catalog, sorted, and a table
-whose header row is `Field`, the left id, the right id. `CompareScreen.Render` (`src/Creatura.Operator/CompareScreen.cs`)
-draws the table; every id and value is HTML-escaped. The compared fields, one row each, in this order:
+Two runs of the catalog side by side, on the page. **Read-only**: the view only reads; it never writes, moves or
+deletes a run, a replay or a ledger file, and the page has no action that could.
 
-- **Status**: `Running` with no end line, `Failed` when an end measure `allServed`, `success` or `passed` is false,
-  else `Completed`.
-- **Started** and **Finished**: the first and last `at` of the run's rows (blank when no row has one).
-- **Duration**: Finished minus Started.
-- **Turns**: the ticks that have rows, the judge's verdict tick not counted.
-- **Ledger entries**: the rows of ledger work, `claim`, `takeover` and `release`.
+**Route.** `GET /compare` answers with an HTML page (`data-testid="u4-compare"`): two selects, Run A
+(`name="a"`, `data-testid="run-selector-a"`) and Run B (`name="b"`, `data-testid="run-selector-b"`), whose options are
+the catalog's runs, and a Compare button (`data-testid="compare-button"`). The button submits the two selects back
+to the same route, `GET /compare?a=<id>&b=<id>`; the page has no script. A run on the run screen links to
+`/compare?a=<its id>`.
 
-A run on the page links to `/compare?left=<its id>`. Either id absent: 400, `left and right are required`; an id the
-catalog does not list: 404, `unknown run: <id>`. Checks: `tests/Creatura.Operator.Tests/CompareTests.cs`. The
-sortable table over matrix reports, bench results and two-creatures summaries above is still to come.
+**Data sources.** The runs the console already lists under `--runs` (`RunCatalog`), asked for by the same ids as
+`/api/run/<id>`, and read through the same reader as the Run view (`RunModel`, files opened for reading only and
+shared). For a two-creatures record the first view, both creatures together, is compared. Nothing else is read.
+
+**Usage.** Pick a run in each select and press Compare. The page then shows the comparison table
+(`data-testid="comparison-table"`), columns `metric`, `Run A value`, `Run B value`, `difference` (Run B against
+Run A), one row per metric in this order:
+
+- **turns**: the ticks that have rows, the judge's verdict tick not counted; difference signed (`+1`).
+- **verdict**: `Running` with no end line, `Failed` when an end measure `allServed`, `success` or `passed` is false,
+  else `Completed`; difference `same` or `differs`.
+- **duration**: the last minus the first `at` of the run's rows, `hh:mm:ss` (blank when no row has one); difference
+  signed.
+- **ledger entry count**: the rows of ledger work, `claim`, `takeover` and `release`; difference signed.
+
+Under the table, the entries the two runs do not share (`data-testid="comparison-entries"`): an entry is a row,
+matched between the runs by its type, cell and act as many times as it occurs; one in Run A only is **added**, one in
+Run B only is **removed**. The service is `RunCompare` and the page `CompareScreen`
+(`src/Creatura.Operator/CompareScreen.cs`); every value from a run is HTML-escaped.
+
+Both selects on the same run: no table, the error `Select two different runs to compare`
+(`data-testid="compare-error"`). One select empty: `Select two runs to compare`. An id the catalog does not list:
+404 with `unknown run: <id>`. Checks: `tests/Creatura.Operator.Tests/CompareTests.cs`, including one that hashes
+(SHA-256) every file of two run folders before and after a compare and finds them unchanged. The sortable table
+over matrix reports, bench results and two-creatures summaries above is still to come.
 
 ### Slice U5: the page
 
