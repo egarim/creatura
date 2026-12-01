@@ -3,20 +3,20 @@ using System.Text.Json.Nodes;
 namespace Creatura.Worlds.Web;
 
 /// <summary>What became of one write, told apart by cause.</summary>
-public enum WriteVerdict
+public enum WriteOutcome
 {
     /// <summary>The app took it and keeps what was meant.</summary>
     Landed,
 
-    /// <summary>It never reached the app: no acknowledgement came, or the app keeps nothing for it.</summary>
-    Lost,
+    /// <summary>It never reached the app: no acknowledgement came, or the app acknowledged and keeps nothing for it.</summary>
+    LostWrite,
 
     /// <summary>The app took it (it acknowledged) and keeps another value than the one meant.</summary>
-    Wrong,
+    WrongWrite,
 }
 
-/// <summary>A write's verdict and, in words, why.</summary>
-public sealed record WriteClassification(WriteVerdict Verdict, string Detail);
+/// <summary>A write's outcome and, in words, why.</summary>
+public sealed record WriteClassification(WriteOutcome Outcome, string Detail);
 
 /// <summary>
 /// One write, as the world saw it: the value meant, whether the app acknowledged it, and what the app's data holds for
@@ -34,12 +34,12 @@ public sealed record WriteAttempt(JsonNode? Intended, bool Acknowledged, JsonNod
     public WriteClassification Classify()
     {
         if (Stored is not null && JsonNode.DeepEquals(Stored, Intended))
-            return new(WriteVerdict.Landed, Acknowledged ? $"stored {Show(Stored)}, as meant" : $"stored {Show(Stored)}, as meant; the acknowledgement never came");
+            return new(WriteOutcome.Landed, Acknowledged ? $"stored {Show(Stored)}, as meant" : $"stored {Show(Stored)}, as meant; the acknowledgement never came");
         if (!Acknowledged)
-            return new(WriteVerdict.Lost, $"the write of {Show(Intended)} never reached the app: no acknowledgement came");
+            return new(WriteOutcome.LostWrite, $"the write of {Show(Intended)} never reached the app: no acknowledgement came");
         if (Stored is null)
-            return new(WriteVerdict.Lost, $"the write of {Show(Intended)} never reached the app: it was acknowledged, and the app keeps nothing for it");
-        return new(WriteVerdict.Wrong, $"wrong value: the app acknowledged {Show(Intended)} and stored {Show(Stored)}");
+            return new(WriteOutcome.LostWrite, $"the write of {Show(Intended)} never reached the app: it was acknowledged, and the app keeps nothing for it");
+        return new(WriteOutcome.WrongWrite, $"wrong value: the app acknowledged {Show(Intended)} and stored {Show(Stored)}");
     }
 
     private static string Show(JsonNode? value) => value?.ToJsonString() ?? "null";

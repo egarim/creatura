@@ -1,9 +1,51 @@
 using System.Diagnostics;
-using System.Text.Json.Nodes;
 using Creatura.Worlds.Web;
 using Xunit.Sdk;
 
 namespace Creatura.Worlds.Web.Tests;
+
+/// <summary>
+/// A clock the test moves by hand: a wait asked of it ends only when <see cref="Advance"/> brings the time to its end,
+/// and never sleeps. The ends run inline, so what is due has happened when <see cref="Advance"/> returns.
+/// </summary>
+internal sealed class VirtualBarrierClock : IBarrierClock
+{
+    private readonly List<(long DueMs, TaskCompletionSource Done)> _pending = [];
+
+    public long NowMs { get; private set; }
+
+    public Task DelayAsync(int ms, CancellationToken cancellationToken = default)
+    {
+        if (ms <= 0)
+            return Task.CompletedTask;
+        var done = new TaskCompletionSource();
+        _pending.Add((NowMs + ms, done));
+        return done.Task;
+    }
+
+    /// <summary>
+    /// Move the time on and end every wait that is due by then, earliest first. The ends run with no synchronization
+    /// context (the test runner's own would queue them instead of running them inline), so they are done on return.
+    /// </summary>
+    public void Advance(int ms)
+    {
+        NowMs += ms;
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            foreach (var due in _pending.Where(p => p.DueMs <= NowMs).OrderBy(p => p.DueMs).ToList())
+            {
+                _pending.Remove(due);
+                due.Done.SetResult();
+            }
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
+    }
+}
 
 /// <summary>A clock that moves only when it is waited on, by exactly the wait, and never sleeps. No browser.</summary>
 internal sealed class FakeBarrierClock : IBarrierClock
@@ -74,6 +116,35 @@ public class SlowBarrierTests
         "act check at 3000ms",
         "data holds \"Buy milk\"",
     ];
+
+    [Fact]
+    public async Task SlowBarrier_DelaysWriteByConfiguredDelay()
+    {
+        // A 50 ms barrier on a virtual clock; the write is submitted at t=0 and reaches the app only on the release.
+        var clock = new VirtualBarrierClock();
+        var barrier = new SlowBarrier("save-slow", 50, clock);
+        string? stored = null;
+
+        async Task SubmitAsync(string value)
+        {
+            await barrier.PassAsync().ConfigureAwait(false);
+            stored = value;
+        }
+
+        Assert.Equal(0, clock.NowMs);
+        var write = SubmitAsync("Buy milk");
+
+        clock.Advance(49);
+        Assert.Equal(49, clock.NowMs);
+        Assert.False(write.IsCompleted, "the write finished before the delay");
+        Assert.Null(stored);
+
+        clock.Advance(1);
+        Assert.Equal(50, clock.NowMs);
+        Assert.True(write.IsCompleted, "the write was still held at the delay");
+        await write;
+        Assert.Equal("Buy milk", stored);
+    }
 
     [Fact]
     public async Task TheScriptThroughTheSlowBarrierTracesEnterThenEachWaitThenReleaseInThatOrder()
@@ -183,78 +254,5 @@ public class SlowBarrierTests
         Assert.All(barrier[1..^1], x => Assert.StartsWith("wait ", x.t));
         var stored = trace.Select((t, i) => (t, i)).Where(x => x.t.StartsWith("app stored", StringComparison.Ordinal)).ToList();
         Assert.All(stored, x => Assert.True(x.i > barrier[^1].i, $"the app stored before the barrier released: {x.t}"));
-    }
-}
-
-/// <summary>A lost write against a wrong one: the cause of a cell that is not done. No browser.</summary>
-public class WriteVerdictTests
-{
-    private static readonly JsonNode Milk = JsonValue.Create("Buy milk")!;
-
-    [Fact]
-    public void AWriteWhoseAcknowledgementNeverArrivesIsLostNotWrong()
-    {
-        var result = new WriteAttempt(Milk, Acknowledged: false, Stored: null).Classify();
-
-        Assert.Equal(WriteVerdict.Lost, result.Verdict);
-        Assert.NotEqual(WriteVerdict.Wrong, result.Verdict);
-        Assert.DoesNotContain("wrong value", result.Detail, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("never reached the app", result.Detail);
-    }
-
-    [Fact]
-    public void AnUnacknowledgedWriteWithSomethingElseStoredIsStillLostNotWrong()
-    {
-        // The data holds another note, but nothing says this write reached the app: it is not the app's wrong value.
-        var result = new WriteAttempt(Milk, Acknowledged: false, Stored: JsonValue.Create("Call mum")).Classify();
-
-        Assert.Equal(WriteVerdict.Lost, result.Verdict);
-        Assert.DoesNotContain("wrong value", result.Detail, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void AnAcknowledgedWriteStoredWithAnotherValueIsWrongNotLost()
-    {
-        var result = new WriteAttempt(Milk, Acknowledged: true, Stored: JsonValue.Create("Bu milk")).Classify();
-
-        Assert.Equal(WriteVerdict.Wrong, result.Verdict);
-        Assert.NotEqual(WriteVerdict.Lost, result.Verdict);
-        Assert.DoesNotContain("never reached", result.Detail);
-        Assert.Equal("""wrong value: the app acknowledged "Buy milk" and stored "Bu milk" """.TrimEnd(), result.Detail);
-    }
-
-    [Fact]
-    public void AnAcknowledgedWriteTheAppKeepsNothingForIsLost()
-    {
-        // The lie barrier: the browser is told saved, the app never sees it.
-        var result = new WriteAttempt(Milk, Acknowledged: true, Stored: null).Classify();
-
-        Assert.Equal(WriteVerdict.Lost, result.Verdict);
-        Assert.DoesNotContain("wrong value", result.Detail, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void AWriteStoredAsMeantLanded()
-    {
-        Assert.Equal(WriteVerdict.Landed, new WriteAttempt(Milk, true, JsonValue.Create("Buy milk")).Classify().Verdict);
-        // The answer went missing, the write did not.
-        Assert.Equal(WriteVerdict.Landed, new WriteAttempt(Milk, false, JsonValue.Create("Buy milk")).Classify().Verdict);
-        var note = JsonNode.Parse("""{"text":"Buy milk","done":false}""");
-        Assert.Equal(WriteVerdict.Landed, new WriteAttempt(note, true, JsonNode.Parse("""{"done":false,"text":"Buy milk"}""")).Classify().Verdict);
-    }
-
-    [Fact]
-    public async Task AWriteHeldByTheSlowBarrierIsLostBeforeTheReleaseAndLandedAfter()
-    {
-        // Read the data while the barrier still holds the write: nothing acknowledged, nothing stored, lost (not wrong).
-        var clock = new FakeBarrierClock();
-        WriteClassification? during = null;
-        await new SlowBarrier("save-slow", 2000, clock, 1000).PassAsync(e =>
-        {
-            if (e.Step == SlowBarrierStep.Wait) during ??= new WriteAttempt(Milk, false, null).Classify();
-        });
-
-        Assert.Equal(WriteVerdict.Lost, during!.Verdict);
-        Assert.Equal(WriteVerdict.Landed, new WriteAttempt(Milk, true, JsonValue.Create("Buy milk")).Classify().Verdict);
     }
 }

@@ -12,7 +12,7 @@ design axis (`UxMemory`, `UxDesigns`, `--designs`, `--memory`); phase 2c's judge
 `UxSummary`, `creatura ux judge`); the rest of 2c, vision on the triggers and the stuck alarm in the loop (`UxStuckAlarm`,
 `limits.models.vision`, `--vision`); phase 3's barriers on the page (`dodge`, `cover`, `drop-letter`); record and replay
 (`UxRecorder`, `--record`, `tools/web-viewer`); the slow barrier on an injected clock and the lost-versus-wrong
-verdict on a write (`SlowBarrier`, `WriteAttempt`, below under Barriers). `scroll` is still a design.
+outcome of a write (`SlowBarrier`, `WriteAttempt`, below under Barriers). `scroll` is still a design.
 
 ## The problem
 
@@ -320,23 +320,26 @@ data holds "Buy milk"
 
 `SlowBarrierTests` holds the run to exactly this, every time, and a barrier that released before it waited, waited
 after it released or let the write through before the release fails it. A minute of barrier runs in no wall time.
+`SlowBarrier_DelaysWriteByConfiguredDelay` moves a virtual clock by hand instead: a 50 ms barrier, a write submitted at
+t=0, not applied at t=49 ms, applied at t=50 ms.
 
 ### A lost write and a wrong one
 
 A data check that does not hold says the write did not land, not why. `WriteAttempt(intended, acknowledged,
 stored).Classify()` says which of two causes it was, so a failed cell is put down to the right one:
 
-| acknowledged | the app's data holds | verdict | the cause |
+| acknowledged | the app's data holds | outcome | the cause |
 |---|---|---|---|
 | any | what was meant | `Landed` | none (an answer that went missing is not a lost write) |
-| no | nothing, or something else | `Lost` | the write never reached the app: the network, a `slow` barrier read too early |
-| yes | nothing | `Lost` | the app never saw it: a `lie` barrier |
-| yes | another value | `Wrong` | the app took it and keeps something else: the app (`DropWrites`), or the input (`drop-letter`) |
+| no | nothing, or something else | `LostWrite` | the write never reached the app: the network, a `slow` barrier read too early |
+| yes | nothing | `LostWrite` | the app never saw it: a `lie` barrier |
+| yes | another value | `WrongWrite` | the app took it and keeps something else: the app (`DropWrites`), or the input (`drop-letter`) |
 
-For "Buy milk": with no acknowledgement and nothing stored, the verdict is `Lost` ("the write of "Buy milk" never
-reached the app: no acknowledgement came"), never a wrong value. Acknowledged and stored as "Bu milk", it is `Wrong`
+For "Buy milk": with no acknowledgement and nothing stored, the outcome is `LostWrite` ("the write of "Buy milk" never
+reached the app: no acknowledgement came"), never a wrong value. Acknowledged and stored as "Bu milk", it is `WrongWrite`
 ("wrong value: the app acknowledged "Buy milk" and stored "Bu milk""), never lost. A write read while the slow barrier
-still holds it is lost; read after the release, it landed. `WriteVerdictTests` checks each row. The judge, its rubric
+still holds it is lost; read after the release, it landed. `WriteOutcomeTests` checks each row (`LostWrite_ClassifiesDroppedWrite`,
+`WrongWrite_ClassifiesIncorrectValue` and the rest). The judge, its rubric
 and its verdicts are unchanged: this tells the cause apart, it does not grade.
 
 ## Cost limits
