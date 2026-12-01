@@ -110,6 +110,10 @@ the control layer offers the model (decision 2 holds). The tests are `AxiTests` 
 `tests/Creatura.Hosts.AgentFramework.Tests`, namespace `Creatura.Hosts.AgentFramework.Axi.Tests`:
 `dotnet test Creatura.slnx --filter "FullyQualifiedName~Creatura.Hosts.AgentFramework.Axi"`.
 
+Result recorded 2026-12-01, on the branch with `main` (3f9b70c) merged in: that command exits 0 with 10 passed,
+0 failed, 0 skipped (all in `Creatura.Hosts.AgentFramework.Tests`). The wider finish filter (everything except
+`WebConsoleTests`, `UxCommandTests` and `Creatura.Worlds.Web.Tests`) also exits 0, with no failures in any test project.
+
 ## The example: samples/Axi (slice C, #66)
 
 A console sample like `samples/AgentFrameworkHost` and `samples/SemanticKernelHost`: one `Program.cs`, offline by default. It shows the four translations as plain functions inside the sample, and prints the AXI JSON a Singular app would receive.
