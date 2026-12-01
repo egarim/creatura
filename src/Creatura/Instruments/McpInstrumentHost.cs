@@ -128,7 +128,7 @@ public sealed class McpInstrumentHost
         var entry = Ledger.Append(Creature, instrument.Name, arguments, output);
         return Result(id, new JsonObject
         {
-            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = entry.Output }),
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = entry.Outcome }),
             ["structuredContent"] = new JsonObject { ["result"] = output?.DeepClone() },
             ["isError"] = false,
             ["_meta"] = new JsonObject

@@ -5,28 +5,44 @@ using System.Text.Json.Nodes;
 
 namespace Creatura.Instruments;
 
+/// <summary>What kind of evidence an <see cref="InstrumentEntry"/> is.</summary>
+public enum InstrumentEntryType
+{
+    /// <summary>A creature used an instrument: its arguments and its outcome.</summary>
+    InstrumentUse,
+}
+
 /// <summary>
-/// One use of an instrument, as evidence: who used it, which instrument, the inputs and the output (both canonical
-/// JSON), the hash of the entry before it and this entry's own hash. <see cref="Hash"/> is SHA-256 over the canonical
-/// form of every other field, so changing any of them, or the hash itself, breaks the link to the next entry.
+/// One use of an instrument, as evidence: its type (<see cref="InstrumentEntryType.InstrumentUse"/>), who used it, which
+/// instrument, the arguments (canonical JSON) and the outcome (text: a string output as itself, anything else as
+/// canonical JSON, see <see cref="Instrument.TextOf"/>), the hash of the entry before it and this entry's own hash.
+/// <see cref="Hash"/> is SHA-256 over every other field, so changing any of them, or the hash itself, breaks the link to
+/// the next entry.
 /// </summary>
-public sealed record InstrumentEntry(long Sequence, string Creature, string Instrument, string Inputs, string Output, string PreviousHash, string Hash)
+public sealed record InstrumentEntry(
+    long Sequence,
+    InstrumentEntryType Type,
+    string Creature,
+    string Instrument,
+    string Arguments,
+    string Outcome,
+    string PreviousHash,
+    string Hash)
 {
     /// <summary>The hash the entry's fields give; equal to <see cref="Hash"/> unless the entry was changed.</summary>
-    public string ComputeHash() => InstrumentLedger.HashOf(Sequence, Creature, Instrument, Inputs, Output, PreviousHash);
+    public string ComputeHash() => InstrumentLedger.HashOf(Sequence, Type, Creature, Instrument, Arguments, Outcome, PreviousHash);
 
-    public JsonNode? InputsNode => JsonNode.Parse(Inputs);
-
-    public JsonNode? OutputNode => JsonNode.Parse(Output);
+    public JsonObject ArgumentsNode => JsonNode.Parse(Arguments)!.AsObject();
 
     /// <summary>The entry as one canonical JSON line.</summary>
     public string ToJson() => CanonicalJson.Of(new JsonObject
     {
         ["sequence"] = Sequence,
+        ["type"] = Type.ToString(),
         ["creature"] = Creature,
         ["instrument"] = Instrument,
-        ["inputs"] = JsonNode.Parse(Inputs),
-        ["output"] = JsonNode.Parse(Output),
+        ["arguments"] = JsonNode.Parse(Arguments),
+        ["outcome"] = Outcome,
         ["previousHash"] = PreviousHash,
         ["hash"] = Hash,
     });
@@ -36,19 +52,21 @@ public sealed record InstrumentEntry(long Sequence, string Creature, string Inst
         var node = JsonNode.Parse(json)!.AsObject();
         return new InstrumentEntry(
             node["sequence"]!.GetValue<long>(),
+            Enum.Parse<InstrumentEntryType>(node["type"]!.GetValue<string>()),
             node["creature"]!.GetValue<string>(),
             node["instrument"]!.GetValue<string>(),
-            CanonicalJson.Of(node["inputs"]),
-            CanonicalJson.Of(node["output"]),
+            CanonicalJson.Of(node["arguments"]),
+            node["outcome"]!.GetValue<string>(),
             node["previousHash"]!.GetValue<string>(),
             node["hash"]!.GetValue<string>());
     }
 }
 
 /// <summary>
-/// The hash-chained ledger of instrument uses. Each entry carries the hash of the one before it (the first carries
-/// <see cref="Genesis"/>), so an entry whose output or hash was changed no longer matches the next entry's
-/// <see cref="InstrumentEntry.PreviousHash"/>: <see cref="VerifyLink"/> and <see cref="Verify"/> find it. Append-only.
+/// The hash-chained ledger of instrument uses. The chain rule: each entry's <see cref="InstrumentEntry.PreviousHash"/>
+/// is the hash of the one before it (the first carries <see cref="Genesis"/>) and its <see cref="InstrumentEntry.Hash"/>
+/// is what its fields give, so an entry that was changed no longer matches the next entry's previous hash:
+/// <see cref="VerifyLink"/> and <see cref="Verify"/> find it. Append-only.
 /// </summary>
 public sealed class InstrumentLedger
 {
@@ -68,23 +86,30 @@ public sealed class InstrumentLedger
         get { lock (_gate) return _entries.Count; }
     }
 
+    /// <summary>The newest entry, or null when there is none.</summary>
+    public InstrumentEntry? Newest
+    {
+        get { lock (_gate) return _entries.Count == 0 ? null : _entries[^1]; }
+    }
+
     /// <summary>The hash of the last entry, or <see cref="Genesis"/> when there is none.</summary>
     public string Head
     {
         get { lock (_gate) return _entries.Count == 0 ? Genesis : _entries[^1].Hash; }
     }
 
-    /// <summary>Records one use and links it to the head.</summary>
-    public InstrumentEntry Append(string creature, string instrument, JsonNode? inputs, JsonNode? output)
+    /// <summary>Records one instrument use and links it to the head.</summary>
+    public InstrumentEntry Append(string creature, string instrument, JsonObject arguments, JsonNode? output)
     {
         lock (_gate)
         {
             var sequence = _entries.Count + 1;
             var previous = _entries.Count == 0 ? Genesis : _entries[^1].Hash;
-            var inputsText = CanonicalJson.Of(inputs);
-            var outputText = CanonicalJson.Of(output);
-            var entry = new InstrumentEntry(sequence, creature, instrument, inputsText, outputText, previous,
-                HashOf(sequence, creature, instrument, inputsText, outputText, previous));
+            var argumentsText = CanonicalJson.Of(arguments);
+            var outcome = Instruments.Instrument.TextOf(output);
+            const InstrumentEntryType type = InstrumentEntryType.InstrumentUse;
+            var entry = new InstrumentEntry(sequence, type, creature, instrument, argumentsText, outcome, previous,
+                HashOf(sequence, type, creature, instrument, argumentsText, outcome, previous));
             _entries.Add(entry);
             return entry;
         }
@@ -126,10 +151,11 @@ public sealed class InstrumentLedger
         return ledger;
     }
 
-    internal static string HashOf(long sequence, string creature, string instrument, string inputs, string output, string previousHash)
+    internal static string HashOf(long sequence, InstrumentEntryType type, string creature, string instrument, string arguments, string outcome, string previousHash)
     {
         var canonical = string.Join("\n", sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            JsonSerializer.Serialize(creature), JsonSerializer.Serialize(instrument), inputs, output, previousHash);
+            JsonSerializer.Serialize(type.ToString()), JsonSerializer.Serialize(creature), JsonSerializer.Serialize(instrument),
+            arguments, JsonSerializer.Serialize(outcome), previousHash);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 }

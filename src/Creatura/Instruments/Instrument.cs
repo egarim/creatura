@@ -53,6 +53,28 @@ public sealed class Instrument
         },
         inputs => JsonValue.Create(inputs["a"]!.GetValue<double>() + inputs["b"]!.GetValue<double>()));
 
+    /// <summary>The instrument <c>instruments.echo</c>: returns its <c>text</c> input unchanged.</summary>
+    public static Instrument Echo() => Declare(
+        "instruments.echo",
+        "Echoes a text: returns the text it is given, unchanged.",
+        new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["text"] = new JsonObject { ["type"] = "string", ["description"] = "The text to echo." },
+            },
+            ["required"] = new JsonArray("text"),
+        },
+        inputs => JsonValue.Create(inputs["text"]!.GetValue<string>()));
+
+    /// <summary>
+    /// An output as text, the form a tool answer's content and a ledger entry's outcome carry: a string as itself
+    /// (no quotes), anything else as canonical JSON.
+    /// </summary>
+    public static string TextOf(JsonNode? output) =>
+        output is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : CanonicalJson.Of(output);
+
     /// <summary>Why the inputs do not fit <see cref="InputSchema"/> (required properties and primitive types), or null when they do.</summary>
     public string? Check(JsonObject inputs)
     {

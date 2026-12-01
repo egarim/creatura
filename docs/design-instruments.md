@@ -13,6 +13,7 @@ get the recorded output.
 
 ```csharp
 var add = Instrument.Add();                      // a + b, the reference instrument
+var echo = Instrument.Echo();                    // instruments.echo: returns its "text" input unchanged
 var upper = Instrument.Declare("upper", "Upper-cases a text.",
     new JsonObject
     {
@@ -52,16 +53,33 @@ var answer = await client.CallToolAsync("add", new JsonObject { ["a"] = 2, ["b"]
  "annotations":{"readOnlyHint":true,"idempotentHint":true,"openWorldHint":false}}
 ```
 
+`instruments.echo` is listed with `"inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`.
+
 `deterministic` is Creatura's own property; the standard MCP annotations say the same thing in MCP's words for clients
 that do not know it.
 
-`tools/call` answers with the output as text, the output under `structuredContent.result`, and the ledger entry it
+`tools/call` answers with the output as text (a string as itself, anything else as canonical JSON:
+`instruments.echo` with `{"text":"alpha"}` answers `"content":[{"type":"text","text":"alpha"}]`, byte for byte the same
+whatever the request id), the output under `structuredContent.result`, and the ledger entry it
 appended under `_meta["creatura/ledger"]` (`sequence`, `hash`, `previousHash`). The entry is appended before the
 answer is sent, so a creature never holds a result the ledger does not. Inputs the schema refuses, or an instrument that
 fails, give a tool error (`isError: true`) and record nothing; an unknown tool is a JSON-RPC error (-32602).
 
 The host speaks the protocol only: authentication, authorization and transport security are the transport's, and
 this design does not change them.
+
+## How a creature invokes one: the instrument middleware
+
+`InstrumentMiddleware` is the layer a creature's invocations pass through. `InvokeAsync(instrument, arguments)` sends
+each one over MCP to the host (initializing the session on first use); the host records the use before answering, so
+the answer the creature gets is already on the ledger. An invocation the host refuses or that fails throws
+`InstrumentInvocationException` and records nothing.
+
+```csharp
+var middleware = InstrumentMiddleware.For(new McpInstrumentHost("ada", ledger, Instrument.Echo()));
+await middleware.InvokeAsync("instruments.echo", new JsonObject { ["text"] = "alpha" });
+// ledger.Newest: Type = InstrumentUse, Instrument = "instruments.echo", Arguments = {"text":"alpha"}, Outcome = "alpha"
+```
 
 ## How the ledger records the evidence
 
@@ -71,21 +89,22 @@ this design does not change them.
 |---|---|
 | `Sequence` | 1, 2, 3, … |
 | `Creature` | the creature the host serves |
+| `Type` | `InstrumentUse` |
 | `Instrument` | the tool's name |
-| `Inputs` | the arguments, canonical JSON (properties sorted by name, no whitespace) |
-| `Output` | the result, canonical JSON |
+| `Arguments` | the arguments, canonical JSON (properties sorted by name, no whitespace) |
+| `Outcome` | the result as text: a string as itself, anything else as canonical JSON |
 | `PreviousHash` | the hash of the entry before it; 64 zeros (`InstrumentLedger.Genesis`) for the first |
-| `Hash` | SHA-256 (hex) over the sequence, creature, instrument, inputs, output and previous hash |
+| `Hash` | SHA-256 (hex) over the sequence, type, creature, instrument, arguments, outcome and previous hash |
 
-`InstrumentLedger.Head` is the last entry's hash. Inputs are canonical, so `{"b":3,"a":2}` and `{"a":2,"b":3}` are the
+`InstrumentLedger.Head` is the last entry's hash and `InstrumentLedger.Newest` the last entry. Arguments are canonical, so `{"b":3,"a":2}` and `{"a":2,"b":3}` are the
 same evidence. Numbers are kept as they were written: `2` and `2.0` are recorded as written.
 
 **Repeatability.** Calling `add` with `{a: 2, b: 3}` twice gives `5` twice and two entries with the same instrument,
-inputs and output; their hashes differ because each links to a different predecessor. Running the instrument on an
-entry's `Inputs` gives its `Output` again, which is how a reader repeats the evidence.
+arguments and outcome; their hashes differ because each links to a different predecessor. Running the instrument on an
+entry's `Arguments` gives its `Outcome` again, which is how a reader repeats the evidence.
 
 **Tamper evidence.** `InstrumentLedger.VerifyLink(entry, next)` is true only when the entry's fields still give its
-`Hash` and that hash is `next.PreviousHash`. Change an entry's output and its fields no longer give its hash; change
+`Hash` and that hash is `next.PreviousHash`. Change an entry's outcome and its fields no longer give its hash; change
 its hash and the next entry's `PreviousHash` no longer matches it: either way the link fails, at that entry.
 `InstrumentLedger.Verify(entries)` returns the index of the first entry that fails, or null for a whole chain.
 

@@ -66,8 +66,9 @@ public class InstrumentTests
         var entry = Assert.Single(ledger.Entries);
         Assert.Equal("add", entry.Instrument);
         Assert.Equal("ada", entry.Creature);
-        Assert.Equal("""{"a":2,"b":3}""", entry.Inputs);
-        Assert.Equal("5", entry.Output);
+        Assert.Equal(InstrumentEntryType.InstrumentUse, entry.Type);
+        Assert.Equal("""{"a":2,"b":3}""", entry.Arguments);
+        Assert.Equal("5", entry.Outcome);
         Assert.Equal(headBefore, entry.PreviousHash);
         Assert.Equal(InstrumentLedger.Genesis, entry.PreviousHash);
         Assert.Equal(entry.ComputeHash(), entry.Hash);
@@ -94,8 +95,8 @@ public class InstrumentTests
         var entries = ledger.Entries;
         Assert.Equal(2, entries.Count);
         Assert.Equal(entries[0].Instrument, entries[1].Instrument);
-        Assert.Equal(entries[0].Inputs, entries[1].Inputs);
-        Assert.Equal(entries[0].Output, entries[1].Output);
+        Assert.Equal(entries[0].Arguments, entries[1].Arguments);
+        Assert.Equal(entries[0].Outcome, entries[1].Outcome);
         Assert.NotEqual(entries[0].Hash, entries[1].Hash); // same evidence, distinct uses: the chain position differs
 
         // Each entry verifies against its predecessor's hash.
@@ -118,8 +119,8 @@ public class InstrumentTests
 
         foreach (var entry in ledger.Entries)
         {
-            var again = add.Run(entry.InputsNode!.AsObject());
-            Assert.Equal(entry.Output, CanonicalJson.Of(again));
+            var again = add.Run(entry.ArgumentsNode);
+            Assert.Equal(entry.Outcome, Instrument.TextOf(again));
         }
     }
 
@@ -164,9 +165,9 @@ public class InstrumentTests
     }
 
     [Theory]
-    [InlineData("output")]
+    [InlineData("outcome")]
     [InlineData("hash")]
-    public async Task ChangingAnEntrysOutputOrHashFailsItsLinkToTheNextEntry(string field)
+    public async Task ChangingAnEntrysOutcomeOrHashFailsItsLinkToTheNextEntry(string field)
     {
         var ledger = new InstrumentLedger();
         var client = McpInstrumentClient.InProcess(new McpInstrumentHost("ada", ledger, Instrument.Add()));
@@ -175,13 +176,13 @@ public class InstrumentTests
         var entries = ledger.Entries.ToList();
         Assert.True(InstrumentLedger.VerifyLink(entries[1], entries[2]));
 
-        entries[1] = field == "output"
-            ? entries[1] with { Output = "6" }
+        entries[1] = field == "outcome"
+            ? entries[1] with { Outcome = "6" }
             : entries[1] with { Hash = new string('f', 64) };
 
         Assert.False(InstrumentLedger.VerifyLink(entries[1], entries[2]));
         Assert.True(InstrumentLedger.VerifyLink(entries[0], entries[1])); // the entry before it is untouched: only the changed entry fails
-        Assert.True(InstrumentLedger.VerifyLink(entries[1] with { Output = ledger.Entries[1].Output, Hash = ledger.Entries[1].Hash }, entries[2]));
+        Assert.True(InstrumentLedger.VerifyLink(entries[1] with { Outcome = ledger.Entries[1].Outcome, Hash = ledger.Entries[1].Hash }, entries[2]));
         Assert.Equal(1, InstrumentLedger.Verify(entries));
     }
 
@@ -200,7 +201,7 @@ public class InstrumentTests
         Assert.Equal(ledger.Head, restored.Head);
 
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        lines[0] = lines[0].Replace("\"output\":5", "\"output\":6", StringComparison.Ordinal);
+        lines[0] = lines[0].Replace("\"outcome\":\"5\"", "\"outcome\":\"6\"", StringComparison.Ordinal);
         var error = Assert.Throws<InvalidDataException>(() => InstrumentLedger.FromJsonLines(string.Join("\n", lines)));
         Assert.Contains("entry 1", error.Message, StringComparison.Ordinal);
     }
@@ -230,8 +231,8 @@ public class InstrumentTests
         host.Handle("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add","arguments":{"b":3,"a":2}}}""");
         host.Handle("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}}}""");
         var entries = host.Ledger.Entries;
-        Assert.Equal(entries[0].Inputs, entries[1].Inputs);
-        Assert.Equal("""{"a":2,"b":3}""", entries[0].Inputs);
+        Assert.Equal(entries[0].Arguments, entries[1].Arguments);
+        Assert.Equal("""{"a":2,"b":3}""", entries[0].Arguments);
     }
 
     [Fact]
@@ -244,5 +245,97 @@ public class InstrumentTests
         Assert.Equal(7, error["id"]!.GetValue<int>());
         var parse = JsonNode.Parse(host.Handle("not json")!)!;
         Assert.Equal(-32700, parse["error"]!["code"]!.GetValue<int>());
+    }
+
+    // ---- Acceptance criteria: instruments.echo over MCP, recorded through the instrument middleware ----
+
+    [Fact]
+    public void ToolsListIncludesInstrumentsEchoWithAStringTextThatIsRequired()
+    {
+        var host = new McpInstrumentHost("ada", new InstrumentLedger(), Instrument.Echo(), Instrument.Add());
+
+        var response = JsonNode.Parse(host.Handle("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!)!;
+
+        Assert.Equal(1, response["id"]!.GetValue<int>());
+        var echo = Assert.Single(response["result"]!["tools"]!.AsArray(), t => t!["name"]!.GetValue<string>() == "instruments.echo")!;
+        var schema = echo["inputSchema"]!;
+        Assert.Equal("string", schema["properties"]!["text"]!["type"]!.GetValue<string>());
+        Assert.Contains("text", schema["required"]!.AsArray().Select(r => r!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void ToolsCallOnInstrumentsEchoAnswersAlphaAsTextAndTheSameParamsGiveByteIdenticalContent()
+    {
+        var host = new McpInstrumentHost("ada", new InstrumentLedger(), Instrument.Echo());
+
+        var first = JsonNode.Parse(host.Handle("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"instruments.echo","arguments":{"text":"alpha"}}}""")!)!;
+        var again = JsonNode.Parse(host.Handle("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"instruments.echo","arguments":{"text":"alpha"}}}""")!)!;
+
+        Assert.Equal(2, first["id"]!.GetValue<int>());
+        Assert.Equal(3, again["id"]!.GetValue<int>());
+        var content = first["result"]!["content"]!.ToJsonString();
+        Assert.Equal("""[{"type":"text","text":"alpha"}]""", content);
+        Assert.Equal(content, again["result"]!["content"]!.ToJsonString());
+        Assert.False(first["result"]!["isError"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task ACreatureInvokingEchoThroughTheMiddlewareLeavesAnInstrumentUseEntryOnTheChain()
+    {
+        var ledger = new InstrumentLedger();
+        var client = McpInstrumentClient.InProcess(new McpInstrumentHost("ada", ledger, Instrument.Add(), Instrument.Echo()));
+        var middleware = new InstrumentMiddleware(client);
+        await middleware.InvokeAsync("add", TwoAndThree()); // an earlier use, so the echo links to a real predecessor
+        var previous = ledger.Head;
+        var arguments = new JsonObject { ["text"] = "alpha" };
+
+        var answer = await middleware.InvokeAsync("instruments.echo", arguments);
+
+        Assert.Equal("alpha", answer.Text);
+        var newest = ledger.Newest!;
+        Assert.Equal(ledger.Entries[^1], newest);
+        Assert.Equal(InstrumentEntryType.InstrumentUse, newest.Type);
+        Assert.Equal("InstrumentUse", newest.Type.ToString());
+        Assert.Equal("instruments.echo", newest.Instrument);
+        Assert.Equal(CanonicalJson.Of(arguments), newest.Arguments);
+        Assert.True(JsonNode.DeepEquals(arguments, newest.ArgumentsNode));
+        Assert.Equal("alpha", newest.Outcome);
+
+        // The chain rule: its fields give its hash, it links to the entry before it, and the whole chain verifies.
+        Assert.Equal(previous, newest.PreviousHash);
+        Assert.Equal(newest.ComputeHash(), newest.Hash);
+        Assert.True(InstrumentLedger.VerifyLink(ledger.Entries[^2], newest));
+        Assert.Equal(newest.Hash, answer.LedgerHash);
+        Assert.Null(ledger.Verify());
+        Assert.Equal(ledger.Entries, InstrumentLedger.FromJsonLines(ledger.ToJsonLines()).Entries);
+    }
+
+    [Fact]
+    public async Task TheMiddlewareOverTheStdioFramingRecordsTheSameEchoUse()
+    {
+        var ledger = new InstrumentLedger();
+        await using var session = new PipedSession(new McpInstrumentHost("ada", ledger, Instrument.Echo()));
+        var middleware = new InstrumentMiddleware(session.Client);
+
+        await middleware.InvokeAsync("instruments.echo", new JsonObject { ["text"] = "alpha" });
+
+        var entry = Assert.Single(ledger.Entries);
+        Assert.Equal((InstrumentEntryType.InstrumentUse, "instruments.echo", """{"text":"alpha"}""", "alpha"),
+            (entry.Type, entry.Instrument, entry.Arguments, entry.Outcome));
+        Assert.Equal(InstrumentLedger.Genesis, entry.PreviousHash);
+        Assert.Null(ledger.Verify());
+    }
+
+    [Fact]
+    public async Task AnInvocationTheHostRefusesThroughTheMiddlewareThrowsAndRecordsNothing()
+    {
+        var ledger = new InstrumentLedger();
+        var middleware = InstrumentMiddleware.For(new McpInstrumentHost("ada", ledger, Instrument.Echo()));
+
+        var refused = await Assert.ThrowsAsync<InstrumentInvocationException>(() => middleware.InvokeAsync("instruments.echo", new JsonObject { ["text"] = 7 }));
+
+        Assert.Equal("instruments.echo", refused.Instrument);
+        Assert.Equal(0, ledger.Count);
+        Assert.Null(ledger.Newest);
     }
 }
