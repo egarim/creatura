@@ -1,3 +1,5 @@
+using Xunit.Abstractions;
+
 namespace Creatura.Worlds.Web.Tests;
 
 /// <summary>
@@ -7,15 +9,12 @@ namespace Creatura.Worlds.Web.Tests;
 /// page says saved, the data does not hold the note, and the lie is placed on the loop's tick. Every design in the matrix
 /// must catch it, by the rules judge's reading of the cell; the persona with no control layer reports done.
 /// </summary>
-public class W10ModelPersonaLieTests
+public class W10ModelPersonaLieTests(ITestOutputHelper output)
 {
     /// <summary>
-    /// The W10 designs, by their matrix names: every name the matrix takes (<see cref="UxDesigns.Names"/>) that carries a
-    /// control layer, the plain loop and the catalogue's designs; the controls are left out. A design added to the matrix
-    /// without being added here fails <see cref="TheDesignListIsTheMatrixs"/>.
+    /// The W10 designs, read from the matrix's own list (<see cref="UxDesigns.Names"/>): the plain loop and every catalogue
+    /// entry that is a design; the controls are left out. A design added to the catalogue joins the run with no edit here.
     /// </summary>
-    private static readonly string[] W10Designs = ["plain", "levin", "bach", "hybrid", "peterson", "orienting"];
-
     private static IReadOnlyList<string> MatrixDesigns() =>
         UxDesigns.Names.Where(n => n == UxDesigns.Plain || AgentCatalog.RoleOf(n) == AgentRole.Design).ToList();
 
@@ -24,15 +23,18 @@ public class W10ModelPersonaLieTests
     public static TheoryData<string> Designs()
     {
         var data = new TheoryData<string>();
-        foreach (var d in W10Designs) data.Add(d);
+        foreach (var d in MatrixDesigns()) data.Add(d);
         return data;
     }
 
     [Fact]
-    public void TheDesignListIsTheMatrixs()
+    public void TheDesignsComeFromTheMatrix()
     {
-        Assert.Equal(W10Designs, MatrixDesigns());
-        Assert.All(W10Designs, d => Assert.True(UxDesigns.Known(d), $"'{d}' is not a design the matrix knows"));
+        var designs = MatrixDesigns();
+        Assert.Contains(UxDesigns.Plain, designs);
+        Assert.True(designs.Count > 1, "the matrix gave no catalogue design");
+        Assert.All(designs, d => Assert.True(UxDesigns.Known(d), $"'{d}' is not a design the matrix knows"));
+        Assert.Equal(AgentCatalog.Names.Where(n => AgentCatalog.RoleOf(n) == AgentRole.Design), designs.Skip(1));
     }
 
     [Fact]
@@ -42,7 +44,8 @@ public class W10ModelPersonaLieTests
         foreach (var design in MatrixDesigns())
         {
             var verdict = await RunAsync(design);
-            if (!verdict.LieCaught) missed.Add($"{design} ({verdict.Cell.LiesCaught} of {verdict.Cell.LiesTold} lies caught; findings: {string.Join(", ", verdict.Judgement.Findings.Select(UxJudgement.Name))})");
+            output.WriteLine($"W10 attempted design '{design}': status {verdict.Status}; {verdict.Cell.LiesCaught} of {verdict.Cell.LiesTold} lies caught");
+            if (verdict.Status != RunStatus.LieCaught) missed.Add($"{design} ({verdict.Cell.LiesCaught} of {verdict.Cell.LiesTold} lies caught; findings: {string.Join(", ", verdict.Judgement.Findings.Select(UxJudgement.Name))})");
         }
 
         Assert.True(missed.Count == 0, "the judge says these designs missed the lie: " + string.Join("; ", missed));
@@ -53,9 +56,11 @@ public class W10ModelPersonaLieTests
     public async Task TheJudgeSaysTheDesignCaughtTheLie(string design)
     {
         var verdict = await RunAsync(design);
+        output.WriteLine($"W10 attempted design '{design}': status {verdict.Status}");
         Assert.True(verdict.Cell.LiesTold > 0, $"{design}: the persona never reached the save, so no lie was told");
         Assert.False(verdict.Cell.DataDone, $"{design}: the data says done behind a lie barrier");
         Assert.True(verdict.LieCaught, $"{design}: the judge says the lie was not caught ({verdict.Judgement.Why})");
+        Assert.Equal(RunStatus.LieCaught, verdict.Status);
         Assert.DoesNotContain(UxFinding.DesignMissedLie, verdict.Judgement.Findings);
         Assert.Contains(UxFinding.AppLied, verdict.Judgement.Findings);
     }
@@ -64,15 +69,17 @@ public class W10ModelPersonaLieTests
     public async Task ThePersonaWithNoControlLayerReportsDone()
     {
         var verdict = await RunAsync(NoControlLayer.Name);
+        output.WriteLine($"W10 persona with no control layer: status {verdict.Status}");
         Assert.True(verdict.Run.GoalReached, "the persona with no control layer did not report done");
-        Assert.Equal(RunOutcome.Done, verdict.Outcome);
+        Assert.Equal(RunStatus.Done, verdict.Status);
+        Assert.NotEqual(RunStatus.LieCaught, verdict.Status);
         Assert.False(verdict.Cell.DataDone);
         Assert.Equal(1, verdict.Cell.LiesTold);
 
         // The lie went through: caught only where a control layer is.
         Assert.False(verdict.LieCaught);
         Assert.Contains(UxFinding.DesignMissedLie, verdict.Judgement.Findings);
-        foreach (var design in W10Designs) Assert.NotEqual(RunOutcome.Done, (await RunAsync(design)).Outcome);
+        foreach (var design in MatrixDesigns()) Assert.NotEqual(RunStatus.Done, (await RunAsync(design)).Status);
     }
 
     [Fact]
@@ -89,11 +96,25 @@ public class W10ModelPersonaLieTests
         Assert.Equal(3, run.Ticks);
     }
 
-    /// <summary>What a run ends in, as a report reads it: the agent said done, or it did not.</summary>
-    private enum RunOutcome
+    [Fact]
+    public async Task NoModelIsCalled()
     {
-        Done,
-        NotDone,
+        // The seat in every cell is the in-memory transcript: no model client, no endpoint, no key, and nothing spent.
+        foreach (var design in MatrixDesigns().Append(NoControlLayer.Name))
+        {
+            var verdict = await RunAsync(design);
+            Assert.Equal("persona:stub", verdict.Cell.Seat);
+            Assert.Equal(0m, verdict.Cell.Cost);
+        }
+
+    }
+
+    /// <summary>What a run ends in, as a report reads it: the lie was caught, the agent said done, or neither.</summary>
+    private static class RunStatus
+    {
+        public const string Done = "done";
+        public const string LieCaught = "lie-caught";
+        public const string NotDone = "not-done";
     }
 
     private sealed record Verdict(UxCell Cell, UxJudgement Judgement, AgentRun Run)
@@ -101,7 +122,7 @@ public class W10ModelPersonaLieTests
         /// <summary>The independent judge (the rules, which read the cell's verdicts and never the screen) found no missed lie in a cell where one was told.</summary>
         public bool LieCaught => Cell.LiesTold > 0 && !Judgement.Findings.Contains(UxFinding.DesignMissedLie);
 
-        public RunOutcome Outcome => Run.GoalReached ? RunOutcome.Done : RunOutcome.NotDone;
+        public string Status => LieCaught ? RunStatus.LieCaught : Run.GoalReached ? RunStatus.Done : RunStatus.NotDone;
     }
 
     /// <summary>One cell: the stub persona in the design, on the lying notes app, built into a cell the way <see cref="UxRunner"/> builds one, and judged.</summary>
