@@ -350,3 +350,20 @@ Chromium (the read-only note; a file attached by the paperclip shared and named 
 cells at once (an "Everyone" view) is proposed, not built.
 
 **Not yet.** Compare (U4), held.
+
+## Context
+
+Slice U6, a fourth view beside Fleet, Run and Compare: what the ledger holds, in numbers, and what the current owner
+wrote in it. The view is **read-only**: it writes nothing, not even an offer, and calling it leaves the entries it was
+given as they were.
+
+- **Shared totals.** It aggregates totals across all owners: how many `Claims`, `Turns`, `Handoffs` and `Offers` the
+  ledger holds, whoever wrote them. An empty ledger shows all four at `0`.
+- **Your entries.** It shows detailed entries only for the current owner, in ledger order, one line each
+  (`claim-1 (alice)`); another owner's entries are counted in the totals and never listed. With none, the section is
+  empty.
+
+`ContextView.ForOwner(owner, entries)` (in `src/Creatura.Operator/ContextView.cs`) builds `ContextViewModel`: its
+`Totals`, and its `Entries` as a read-only collection, which no caller can add to or remove from after it is built;
+`Render()` writes it as text. The ledger, its formats and the other views are unchanged. Checks: `ContextViewTests`
+(6, in `tests/Creatura.Operator.Tests`).

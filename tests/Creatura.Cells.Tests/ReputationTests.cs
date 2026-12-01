@@ -71,11 +71,16 @@ public sealed class ReputationTests
         }
     }
 
-    private static SignedEntry SignUntil(Func<SignedEntry> sign, Func<SignedEntry, bool> condition)
+    /// <summary>
+    /// Signs again until the entry satisfies the condition, giving each try a new hash. A signature is normally random,
+    /// but a signer may be deterministic, so <paramref name="sign"/> is handed the try number to vary the entry's clock
+    /// by a tick or two: a fraction of a millisecond, which changes no ordering these claims are about.
+    /// </summary>
+    private static SignedEntry SignUntil(Func<int, SignedEntry> sign, Func<SignedEntry, bool> condition)
     {
         for (var i = 0; i < 1000; i++)
         {
-            var entry = sign();
+            var entry = sign(i);
             if (condition(entry)) return entry;
         }
 
@@ -138,7 +143,7 @@ public sealed class ReputationTests
 
         // Competing proposals, b's with the lower hash: by hash b would win; by reputation a wins, in both homes alike.
         var pa = SignedEntry.Sign(t.A, t.La.NextSequence(t.A.Id), t.La.Propose(t.ClaimA, "plan", "a: the server in repo-a"), T0.AddMinutes(5));
-        var pb = SignUntil(() => SignedEntry.Sign(t.B, t.Lb.NextSequence(t.B.Id), t.Lb.Propose(t.ClaimB, "plan", "b: the server in repo-b"), T0.AddMinutes(6)), e => Lower(e, pa));
+        var pb = SignUntil(i => SignedEntry.Sign(t.B, t.Lb.NextSequence(t.B.Id), t.Lb.Propose(t.ClaimB, "plan", "b: the server in repo-b"), T0.AddMinutes(6).AddTicks(i)), e => Lower(e, pa));
         Assert.Empty(t.La.Merge([pa]).Rejected);
         Assert.Empty(t.Lb.Merge([pb]).Rejected);
         t.Sync();
@@ -155,7 +160,7 @@ public sealed class ReputationTests
         // Rated only after the proposals (or in one home only): the hash decides, the same in both homes.
         using var u = new Trio();
         var qa = SignedEntry.Sign(u.A, u.La.NextSequence(u.A.Id), u.La.Propose(u.ClaimA, "plan", "a's plan"), T0.AddMinutes(5));
-        var qb = SignUntil(() => SignedEntry.Sign(u.B, u.Lb.NextSequence(u.B.Id), u.Lb.Propose(u.ClaimB, "plan", "b's plan"), T0.AddMinutes(6)), e => Lower(e, qa));
+        var qb = SignUntil(i => SignedEntry.Sign(u.B, u.Lb.NextSequence(u.B.Id), u.Lb.Propose(u.ClaimB, "plan", "b's plan"), T0.AddMinutes(6).AddTicks(i)), e => Lower(e, qa));
         Assert.Empty(u.La.Merge([qa]).Rejected);
         Assert.Empty(u.Lb.Merge([qb]).Rejected);
         u.Sync();
