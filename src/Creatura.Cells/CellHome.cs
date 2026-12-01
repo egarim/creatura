@@ -137,6 +137,37 @@ public sealed class CellHome
         return new[] { owner?.PublicKey, cell?.Identity.Endorsement?.OwnerPublicKey }.OfType<string>().Concat(LoadTeammates()).Distinct(StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>
+    /// The owner keys this home trusts, its own owner's and its teammates': <see cref="Keys.AddTrustedOwner"/> on it
+    /// trusts a teammate from now on, kept in <see cref="TeammatesPath"/> like <see cref="TrustTeammate"/>.
+    /// </summary>
+    public Keys Keys => new(TrustedOwners(), key => TrustTeammate(key));
+
+    /// <summary>
+    /// Adds an entry written elsewhere, by a cell <paramref name="signerKey"/> endorsed, to this home's ledger and
+    /// returns the ledger. Throws <see cref="InvalidSignatureException"/> when that owner key is not one this home
+    /// trusts (<see cref="Keys"/>), did not endorse the entry's cell, or the entry does not verify; the ledger is then
+    /// left as it was.
+    /// </summary>
+    public WorkLedger Append(SignedEntry entry, string signerKey)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(signerKey);
+        var keys = Keys;
+        var owner = Keys.OwnerIdOf(signerKey);
+        if (!keys.Trusts(signerKey)) throw new InvalidSignatureException($"{entry.Id} is refused: untrusted owner {owner}");
+        if (entry.Endorsement?.OwnerPublicKey != signerKey) throw new InvalidSignatureException($"{entry.Id} is refused: owner {owner} did not endorse its cell");
+
+        using var held = LedgerLock.Acquire(Root, TimeSpan.FromSeconds(10));
+        var ledger = keys.Ledger();
+        ApplyRevocations(ledger);
+        Ledger.LoadInto(ledger);
+        var merged = ledger.Merge([entry]);
+        if (merged.Rejected.Count > 0) throw new InvalidSignatureException($"{entry.Id} is refused: {merged.Rejected[0].Reason}");
+        Ledger.Save(ledger);
+        return ledger;
+    }
+
     /// <summary>The owner key, or null when this home has none (a vessel the owner endorses from elsewhere).</summary>
     public OwnerKey? LoadOwner() => File.Exists(OwnerKeyPath) ? OwnerKey.Load(OwnerKeyPath) : null;
 

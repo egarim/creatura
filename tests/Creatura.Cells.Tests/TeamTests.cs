@@ -205,8 +205,8 @@ public sealed class TeamTests
         var error = new StringWriter();
         Assert.Equal(0, ConsoleProgram.Context(["--home", a.Path, "--print"], output, error, redirected: true, cli));
         var lines = output.ToString().Split('\n');
-        Assert.Contains(lines, l => l.Contains(CellJson.Stamp(claimA.Timestamp)) && l.Contains("claim") && l.Contains("owner " + fingerprintA) && l.Contains("draw the map"));
-        Assert.Contains(lines, l => l.Contains(CellJson.Stamp(handOffB.Timestamp)) && l.Contains("hand-off") && l.Contains("owner " + fingerprintB) && l.Contains("the boat is A's"));
+        Assert.Contains(lines, l => l.Contains(CellJson.Stamp(claimA.Timestamp)) && l.Contains("claim by " + fingerprintA) && l.Contains(claimA.Id) && l.Contains("draw the map"));
+        Assert.Contains(lines, l => l.Contains(CellJson.Stamp(handOffB.Timestamp)) && l.Contains("hand-off from " + fingerprintB) && l.Contains(handOffB.Id) && l.Contains("the boat is A's"));
         Assert.Contains("hand-off", Run(a.Path, VesselA, "cell", "context", "--creatura", "alpha"));
     }
 

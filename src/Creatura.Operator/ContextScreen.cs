@@ -24,7 +24,7 @@ public sealed class ContextModel(ICellCommand cli, IReadOnlyList<string>? homeAr
             return new ContextSnapshot(DateTimeOffset.UtcNow, [], (error.Trim().Length > 0 ? error.Trim() : output.Trim().Length > 0 ? output.Trim() : $"creatura exited {code}").Split('\n')[0]);
         try
         {
-            return new ContextSnapshot(DateTimeOffset.UtcNow, ContextView.Parse(output));
+            return new ContextSnapshot(DateTimeOffset.UtcNow, Creatura.Cells.ContextView.Parse(output));
         }
         catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or FormatException)
         {
