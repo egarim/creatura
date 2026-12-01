@@ -5,15 +5,17 @@ namespace Creatura.Worlds.Web.Tests;
 /// <summary>The PhotoSet matrix sample (docs/photoset-matrix.md): the checked-in manifest, run offline, against the owner.</summary>
 public class PhotoSetMatrixTests
 {
-    internal static string ManifestPath()
+    private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "Creatura.slnx"))) return Path.Combine(dir.FullName, "samples", "PhotoSetMatrix", "photoset-matrix.json");
+            if (File.Exists(Path.Combine(dir.FullName, "Creatura.slnx"))) return dir.FullName;
         }
 
         throw new DirectoryNotFoundException("No Creatura.slnx above the test's folder.");
     }
+
+    internal static string ManifestPath() => Path.Combine(RepoRoot(), "samples", "PhotoSetMatrix", "photoset-matrix.json");
 
     private static PhotoSetMatrixCell Cell(string id, int owner, int ticks = 6) => new()
     {
@@ -143,5 +145,29 @@ public class PhotoSetMatrixTests
 
         // A plan handed in that bills twice is refused too, even over twenty cells.
         Assert.Throws<InvalidOperationException>(() => PhotoSetMatrix.Run(Manifest(20), new PhotoSetMatrixPlan(20, 2, 40.00m)));
+    }
+
+    [Fact]
+    public void TheDocsPageDescribesTheMatrixTheRubricAndTheNineteenOfTwentyBar()
+    {
+        var page = File.ReadAllText(Path.Combine(RepoRoot(), "docs", "photoset-matrix.md"));
+        Assert.Contains("samples/PhotoSetMatrix/photoset-matrix.json", page);
+        Assert.Contains("## The 3-point rubric", page);
+        foreach (var label in new[] { "| 0 | not done", "| 1 | done, the hard way", "| 2 | done cleanly" }) Assert.Contains(label, page);
+        Assert.Contains("## The offline agreement check", page);
+        Assert.Contains("at least 19/20", page);
+        Assert.Contains("dotnet run --project samples/PhotoSetMatrix", page);
+        Assert.Contains("dotnet test Creatura.slnx --filter \"FullyQualifiedName~PhotoSetMatrix\" --no-restore", page);
+        Assert.Contains("(photoset-matrix.md)", File.ReadAllText(Path.Combine(RepoRoot(), "docs", "index.md")));
+    }
+
+    [Fact]
+    public void TheSampleRunnerRunsTheCheckedInManifest()
+    {
+        var sample = Path.Combine(RepoRoot(), "samples", "PhotoSetMatrix");
+        var program = File.ReadAllText(Path.Combine(sample, "Program.cs"));
+        Assert.Contains("PhotoSetMatrix.Run(manifest, plan)", program);
+        Assert.Contains("agreement.Write(folder)", program);
+        Assert.Contains("photoset-matrix.json", File.ReadAllText(Path.Combine(sample, "PhotoSetMatrix.csproj")));
     }
 }

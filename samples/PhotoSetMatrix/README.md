@@ -7,6 +7,7 @@ billed operation, and writes `agreement.json` with `total`, `matches` and `pass`
 mismatch in twenty.
 
 ```sh
+dotnet run --project samples/PhotoSetMatrix -- samples/PhotoSetMatrix/photoset-matrix.json runs/photoset-matrix
 dotnet test Creatura.slnx --filter "FullyQualifiedName~PhotoSetMatrix" --no-restore
 ```
 

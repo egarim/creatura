@@ -51,10 +51,32 @@ against the app would cost.
 
 ## Running it
 
+The sample runner runs the checked-in manifest (or the one named) and writes `agreement.json` into the folder named
+(by default `runs/photoset-matrix/`). It exits 0 when the batch passes, 1 when it does not, and 2 when the plan is
+refused:
+
+```sh
+dotnet run --project samples/PhotoSetMatrix -- samples/PhotoSetMatrix/photoset-matrix.json runs/photoset-matrix
+```
+
+```text
+photoset-demo: 20 cells, 1 billed operation(s), $20.00
+judge vs owner: 20/20, pass true -> runs/photoset-matrix/agreement.json
+```
+
+The checks:
+
 ```sh
 dotnet test Creatura.slnx --filter "FullyQualifiedName~PhotoSetMatrix" --no-restore
 ```
 
 `PhotoSetMatrixTests` loads the checked-in manifest, checks its 20 labelled cells, runs it in one batch, writes and
 reads back `agreement.json` (total 20, matches 20, pass true), checks the 18/20 and 19/20 cases and the refused second
-operation. Nothing in it reaches PhotoSet, Cosmos or a model.
+operation, and that this page records the rubric and the 19/20 bar. Nothing in it reaches PhotoSet, Cosmos or a
+model.
+
+## What is still open
+
+This is W9 offline: the owner's labels and the recorded verdicts are checked in, and the judge is the rules judge over
+them. W9 as pre-registered (docs/design-web-worlds.md) also asks for the matrix run live, with a real model, on the
+PhotoSet or Cosmos app; that run is not part of the checks or CI and is not recorded here.

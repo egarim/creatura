@@ -690,7 +690,7 @@ the script judge's 15: two browser launches and the restart's patience.
 |---|---|---|
 | 1 | `WebWorld`, the observation, tools per control, the declarative check, the lie / fail / slow barriers, the persona and script seats, `creatura ux run`, the offline demo | W1 to W8 (done) |
 | 2a | the full matrix (tasks × personas × environments × testers), the report (json, csv, markdown, traces), compare, gate | W11 to W14 (done) |
-| 2b | sign-in once per account, storage state kept and reused, sessionStorage put back; a Singular template | W15 to W17 (done); W9 on PhotoSet or Cosmos is still open, with the template filled in |
+| 2b | sign-in once per account, storage state kept and reused, sessionStorage put back; a Singular template | W15 to W17 (done); W9 offline (the judge against the owner's labels on a 20-cell PhotoSet matrix, docs/photoset-matrix.md) done; W9 live on PhotoSet or Cosmos is still open, with the template filled in |
 | 2b+ | persona memory (records and lessons, carry or read) and the design axis | W18 to W20 (done) |
 | 2c | the summary writer and the judge as seats; vision on the triggers; the stuck alarm in the loop | W21 to W25 (done); W10 and the judge against W9's person are still open |
 | 3 | barriers on the page: `dodge`, `cover`, `drop-letter` | W26 to W29 (done) |
