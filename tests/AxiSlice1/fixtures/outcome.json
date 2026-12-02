@@ -1,0 +1,1 @@
+{"taskId":"t1","candidateId":"c1","agentId":"agent-1","accepted":true,"rationale":"the control layer saw result.ready in the app registry: add(2, 3) = 5","timestamp":"2026-11-30T09:00:00.250Z","result":5}
