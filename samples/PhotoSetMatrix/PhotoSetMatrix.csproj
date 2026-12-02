@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Creatura.Samples.PhotoSetMatrix</RootNamespace>
+    <AssemblyName>PhotoSetMatrixSample</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- W9 (docs/photoset-matrix.md): the PhotoSet matrix run offline, as one billed operation, judged against the owner.
+         It calls no app and no model; the manifest beside it is the whole input. -->
+    <ProjectReference Include="../../src/Creatura.Worlds.Web/Creatura.Worlds.Web.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="photoset-matrix.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
