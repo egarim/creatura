@@ -46,6 +46,10 @@ public sealed record RawObservation
 
     public string Text { get; init; } = "";
 
+    public int ScrollY { get; init; }
+
+    public int MaxScrollY { get; init; }
+
     public IReadOnlyList<RawControl> Controls { get; init; } = [];
 }
 
@@ -80,6 +84,12 @@ public sealed record Control(int Number, string Id, int Ref, string Role, Contro
 public sealed record Observation(string Url, string Title, string Text, IReadOnlyList<Control> Controls)
 {
     public static readonly Observation Empty = new("", "", "", []);
+
+    /// <summary>How far down the page the viewport is, in CSS pixels from the top: the offset <c>scroll_down</c> and <c>scroll_up</c> move.</summary>
+    public int ScrollY { get; init; }
+
+    /// <summary>The furthest the viewport can go down the page (0 when the page fits).</summary>
+    public int MaxScrollY { get; init; }
 
     /// <summary>The path of the address (no host, no query): the <c>page:</c> fact.</summary>
     [JsonIgnore]
@@ -125,7 +135,7 @@ public sealed record Observation(string Url, string Title, string Text, IReadOnl
             controls.Add(new Control(number, id, c.Ref, c.Role, kind, c.Name, c.Value, c.Checked, c.Options, c.InViewport) { Covered = c.Covered, Secret = c.Secret });
         }
 
-        return new Observation(raw.Url, raw.Title, raw.Text, controls);
+        return new Observation(raw.Url, raw.Title, raw.Text, controls) { ScrollY = raw.ScrollY, MaxScrollY = raw.MaxScrollY };
     }
 
     /// <summary>Lower-case letters and digits, runs of anything else one dash, at most <paramref name="max"/> characters (40 for an id).</summary>
