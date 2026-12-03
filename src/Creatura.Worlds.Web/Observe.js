@@ -1,5 +1,5 @@
 // What a person sees on the page, as the web world reads it: the visible text and the controls on screen.
-// Run in the page by WebWorld; returns { url, title, text, controls: [...] }. Each control is stamped with
+// Run in the page by WebWorld; returns { url, title, text, scrollY, maxScrollY, controls: [...] }. Each control is stamped with
 // data-creatura-ref so the world can act on exactly the element it showed. Viewport first: controls inside the
 // viewport come before the ones below it, each group top to bottom, left to right.
 (maxText) => {
@@ -132,6 +132,9 @@
     url: location.href,
     title: document.title || '',
     text,
+    // Where the viewport is on the page, in whole CSS pixels from the top, and how far down it can go.
+    scrollY: Math.round(window.scrollY),
+    maxScrollY: Math.max(0, Math.round((document.scrollingElement || document.documentElement).scrollHeight - vh)),
     controls: rows.map((row, i) => ({
       ref: i, role: row.role, kind: row.kind, tag: row.tag, name: row.name, value: row.value,
       checked: row.checked, options: row.options, inViewport: row.inViewport, covered: row.covered, secret: row.secret,

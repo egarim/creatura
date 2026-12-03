@@ -106,6 +106,69 @@ It runs the first vertical slice on the virtual TikTok world:
 
 If an app owner later needs these translations as a library, they move out of the sample then, not before.
 
+## Slice 1 against a Singular sample app (slice F, #69)
+
+`samples/Axi/SliceOne.cs`, reached with `--slice1`: the **Singular sample app** (`SingularSampleApp`, in process and
+offline) offers one capability candidate, `singular.sample` (add, subtract or multiply two numbers), to the configured
+agent (`agent-1` unless `--agent`). `AxiSlice1Runner.RunAsync(candidate)` stands for Singular's proposal step: it proposes
+one task for the candidate and hands it to the **Application Framework host side** (`AgentFrameworkHost`), which runs it
+with the Singular agent (`SingularAgent`: the app's capability as a Creatura world, run by `ControlledAgent` from
+`Creatura.Hosts.AgentFramework`, the planner in the model's seat) and publishes AXI agent events to its subscribers
+(`host.AgentEvent += …`). The control layer judges the call the usual way: the task is accepted only when the app's
+registry gained `result.ready`. The host serves one agent: a candidate offered to another agent, a capability the app
+does not offer or an operation it does not know is rejected, and the reason is the rationale. Slice 1 only: one task per
+candidate, no negotiation. No file and no network reach this path; the command line is the only input.
+
+The invocation, from the repository root:
+
+```
+dotnet run --project samples/Axi -- --slice1 [--agent agent-1] [--out <dir>]
+```
+
+It prints each candidate, its task proposal, the agent events and the final outcome as JSON lines, then
+`Slice 1 complete`, and exits **0**; **1** when an outcome was rejected (the rationales on stderr, no `Slice 1 complete`);
+**2** on an unknown argument. It writes `samples/Axi/runs/latest/agent-events.jsonl` (one agent event per line) and
+`samples/Axi/runs/latest/outcome.json` (the final outcome), or the same two files under `--out <dir>`; each run replaces
+them; `runs/` is not committed.
+
+**The four JSON shapes.** Keys are camelCase; every key shown is required unless said otherwise, and a reader refuses
+unknown keys, a missing or empty id, and a timestamp that is not ISO-8601. Timestamps are written in UTC as
+`yyyy-MM-ddTHH:mm:ss.fffZ`. The fixtures in `tests/AxiSlice1/fixtures/` are these examples, and the suite `AxiSlice1`
+(`tests/Creatura.Hosts.AgentFramework.Tests/AxiSlice1.cs`) round-trips each.
+
+**Capability candidate**: exactly `candidateId`, `capability`, `agentId`, `timestamp`.
+
+```json
+{"candidateId":"c1","capability":"singular.sample","agentId":"agent-1","timestamp":"2026-11-30T09:00:00.000Z"}
+```
+
+**Task proposal**: exactly `taskId`, `candidateId`, `proposal` (`capability`, `operation`: `add`, `subtract` or
+`multiply`, `a` and `b`: JSON numbers) and `status`: `proposed` when the task goes to the host; `RunAsync` returns it with
+`accepted` or `rejected`.
+
+```json
+{"taskId":"t1","candidateId":"c1","proposal":{"capability":"singular.sample","operation":"add","a":2,"b":3},"status":"proposed"}
+```
+
+**Agent event**: `eventId` (a uuid), `type`, `timestamp`, `agentId` (the host's configured agent), `taskId`,
+`candidateId`. Per candidate the log holds exactly one `task.proposed` and then one `task.outcome`.
+
+```json
+{"eventId":"5b0f6c1e-2a43-4d8e-9a51-0c7d2f4e8b11","type":"task.proposed","timestamp":"2026-11-30T09:00:00.010Z","agentId":"agent-1","taskId":"t1","candidateId":"c1"}
+{"eventId":"9e2d7a40-6f1b-4c3a-8d25-71b0e9c4a6f3","type":"task.outcome","timestamp":"2026-11-30T09:00:00.250Z","agentId":"agent-1","taskId":"t1","candidateId":"c1"}
+```
+
+**Outcome**: `taskId`, `candidateId`, `agentId`, `accepted` (a boolean), `rationale` (a non-empty string), `timestamp`,
+and `result` (a number) only when there is one.
+
+```json
+{"taskId":"t1","candidateId":"c1","agentId":"agent-1","accepted":true,"rationale":"the control layer saw result.ready in the app registry: add(2, 3) = 5","timestamp":"2026-11-30T09:00:00.250Z","result":5}
+```
+
+The checks are the `AxiSlice1` suite in `tests/Creatura.Hosts.AgentFramework.Tests`, run by `dotnet test Creatura.slnx`:
+the candidate's shape, the proposal `RunAsync` returns, the event log per candidate, the outcome, the command in process
+and as a process, rejections, malformed input, and the fixtures' round trip.
+
 ## The sample world: a virtual TikTok (slice B, #64)
 
 *Design added 2026-11-12 with the owner. It takes its shape from what one creator (ayoships, a widely shared reel) says he captured from TikTok's iOS app on his own phone: per-video recommendation scores, device and context variables, counters over time windows, and an on-device rule that switches to a live stream when the user skims. That is one person's reading, not a confirmed description of TikTok, so it is a source of ideas for our own world, never a copy of TikTok's system. Our numbers are our own seeds.*
