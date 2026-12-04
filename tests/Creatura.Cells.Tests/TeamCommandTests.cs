@@ -104,6 +104,15 @@ public sealed class TeamCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_baseline_name_that_is_a_path_is_refused_when_a_baseline_is_read()
+    {
+        Assert.Equal(0, Cli("team", "baseline", "create", "--path", Repo, "--name", "b1").Code);
+        var (code, _, error) = Cli("team", "task", "add", "--baseline", "././x", "--title", "T", "--prompt-file", Write("prompt.md", "Do it.\n"));
+        Assert.NotEqual(0, code);
+        Assert.Contains("not a baseline name", error);
+    }
+
+    [Fact]
     public void A_task_prints_its_id_and_is_written_with_its_baseline_title_prompt_hash_and_guardrails_path()
     {
         var id = Task("Add a README.", "{}");

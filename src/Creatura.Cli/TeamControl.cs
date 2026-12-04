@@ -123,7 +123,7 @@ public sealed class TeamControl(string root)
     /// <summary>The baseline of the tree under <paramref name="path"/>; <paramref name="unchanged"/> when it is already there with the same hash.</summary>
     public TeamBaseline CreateBaseline(string path, string name, out bool unchanged)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 || name.Contains("..")) throw new ArgumentException($"{name} is not a baseline name");
+        ValidateBaselineName(name);
         var full = System.IO.Path.GetFullPath(path);
         if (!Directory.Exists(full)) throw new ArgumentException($"no directory {full}");
         var files = FilesOf(full);
@@ -152,8 +152,20 @@ public sealed class TeamControl(string root)
         return baseline;
     }
 
-    public TeamBaseline LoadBaseline(string name) =>
-        Read<TeamBaseline>(System.IO.Path.Combine(Baselines, name + ".json"), $"no baseline {name}: run `creatura team baseline create` first");
+    /// <summary>A baseline name is one file name under <see cref="Baselines"/>, never a path.</summary>
+    private static void ValidateBaselineName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || name.Contains("..")
+            || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0
+            || name.Contains('/') || name.Contains('\\'))
+            throw new ArgumentException($"{name} is not a baseline name");
+    }
+
+    public TeamBaseline LoadBaseline(string name)
+    {
+        ValidateBaselineName(name);
+        return Read<TeamBaseline>(System.IO.Path.Combine(Baselines, name + ".json"), $"no baseline {name}: run `creatura team baseline create` first");
+    }
 
     public TeamTask AddTask(string baseline, string title, string promptFile, string? guardrailsFile)
     {
