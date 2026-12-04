@@ -1,8 +1,20 @@
 # Design: team coding control, and the signed record of a team run
 
-**Status:** in progress (issue #84, task T-CRE-01). The first slice is built: the signed record of a team run in the
-ledger. Baselines, tasks, the run command over Claude Code, Codex and DeepSeek Harness, and the guardrails come in
-later slices.
+**Status:** built (issue #84, task T-CRE-01): the commands below exist, with the signed record of a team run in the
+ledger. Tests drive them through stub harnesses; no paid model is called.
+
+## The commands
+
+- `creatura team baseline create --path <repo> --name <name>`: a hash of every file in the repository (symbolic links
+  whose target lies outside the folder are ignored, so a baseline never copies data from outside it), written to
+  `.creatura/baselines/<name>.json`. Creating the same baseline over an unchanged tree prints `unchanged`.
+- `creatura team task add --baseline <name> --title <title> --prompt-file <file> [--guardrails <file>]`: a task
+  against a baseline, with a prompt hash and the guardrails file path, written to `.creatura/tasks/<task-id>.json`.
+- `creatura team run --task <task-id> --agent <agent> --workspace <dir>` and `creatura team runs --task <task-id>`:
+  a run through `claude-code`, `codex` or `deepseek-harness`, its transcript and diff in
+  `.creatura/runs/<run-id>/run.json`, and the signed record above appended at the end.
+- Guardrails: `denyWriteOutsideWorkspace`, `maxDurationSeconds` and `maxTokens`, stopping a run before a limit is
+  crossed and recording the violation or stop reason in the run and in its ledger entry.
 
 ## The goal
 
@@ -35,9 +47,4 @@ team run as `creatura:TeamRun`.
 
 ## Left for later slices
 
-- `creatura team baseline create`: a tree hash of a repository, written to `.creatura/baselines/<name>.json`.
-- `creatura team task add`: a task against a baseline, with a prompt hash and a guardrails file.
-- `creatura team run` and `creatura team runs`: a run through one of the three agents, its transcript and diff,
-  and the signed record above appended at the end. Tests use stub harnesses; no paid model calls.
-- Guardrails: `denyWriteOutsideWorkspace`, `maxDurationSeconds` and `maxTokens`, stopping a run before a limit is
-  crossed and recording the violation or stop reason in the run and in its ledger entry.
+- Running the three agents against real model services instead of the stub harnesses used by the tests.

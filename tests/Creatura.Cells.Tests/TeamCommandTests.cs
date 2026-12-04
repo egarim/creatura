@@ -84,6 +84,26 @@ public sealed class TeamCommandTests : IDisposable
     }
 
     [Fact]
+    public void A_baseline_ignores_a_symbolic_link_whose_target_lies_outside_the_folder()
+    {
+        var secret = Path.Combine(_dir.Path, "secret.txt");
+        File.WriteAllText(secret, "not for a baseline\n");
+        File.CreateSymbolicLink(Path.Combine(Repo, "leak.txt"), secret);
+
+        Assert.Equal(0, Cli("team", "baseline", "create", "--path", Repo, "--name", "b1").Code);
+        var baseline = JsonDocument.Parse(File.ReadAllText(Path.Combine(Team, "baselines", "b1.json"))).RootElement;
+        var files = baseline.GetProperty("files");
+        Assert.False(files.TryGetProperty("leak.txt", out _));
+        Assert.False(File.Exists(Path.Combine(Team, "baselines", "b1.files", "leak.txt")));
+
+        // Without the link the tree is the same, so the hash never covered the outside file.
+        File.Delete(Path.Combine(Repo, "leak.txt"));
+        Assert.Equal(0, Cli("team", "baseline", "create", "--path", Repo, "--name", "b2").Code);
+        var without = JsonDocument.Parse(File.ReadAllText(Path.Combine(Team, "baselines", "b2.json"))).RootElement;
+        Assert.Equal(without.GetProperty("treeHash").GetString(), baseline.GetProperty("treeHash").GetString());
+    }
+
+    [Fact]
     public void A_task_prints_its_id_and_is_written_with_its_baseline_title_prompt_hash_and_guardrails_path()
     {
         var id = Task("Add a README.", "{}");

@@ -385,18 +385,39 @@ public sealed class TeamControl(string root)
 
     private static string[] Lines(string text) => text.Length == 0 ? [] : text.TrimEnd('\n').Split('\n');
 
-    /// <summary>The files under <paramref name="dir"/> (not .git, not the team directory) by relative path with '/', each with its SHA-256.</summary>
+    /// <summary>
+    /// The files under <paramref name="dir"/> (not .git, not the team directory) by relative path with '/', each with
+    /// its SHA-256. A symbolic link is followed only when its target is inside <paramref name="dir"/>; a link that
+    /// points outside never enters the baseline, so a baseline cannot copy data from outside the chosen folder.
+    /// </summary>
     public static SortedDictionary<string, string> FilesOf(string dir)
     {
+        var root = System.IO.Path.GetFullPath(dir);
         var files = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-        {
-            var relative = System.IO.Path.GetRelativePath(dir, file).Replace('\\', '/');
-            if (Skipped.Any(s => relative == s || relative.StartsWith(s + "/", StringComparison.Ordinal))) continue;
-            files[relative] = Sha256(File.ReadAllBytes(file));
-        }
-
+        var seen = new HashSet<string>(StringComparer.Ordinal) { RealPath(root) };
+        Walk(root, "");
         return files;
+
+        void Walk(string current, string prefix)
+        {
+            foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos())
+            {
+                var relative = prefix.Length == 0 ? entry.Name : prefix + "/" + entry.Name;
+                if (Skipped.Any(s => relative == s || relative.StartsWith(s + "/", StringComparison.Ordinal))) continue;
+
+                if (entry.LinkTarget is not null)
+                {
+                    string? target;
+                    try { target = entry.ResolveLinkTarget(returnFinalTarget: true)?.FullName; }
+                    catch (IOException) { target = null; }
+                    if (target is null || !Inside(root, target)) continue;
+                    if (entry is DirectoryInfo && !seen.Add(RealPath(target))) continue;
+                }
+
+                if (entry is DirectoryInfo directory) { Walk(directory.FullName, relative); continue; }
+                files[relative] = Sha256(File.ReadAllBytes(entry.FullName));
+            }
+        }
     }
 
     /// <summary>One hash over every path and its content hash, in ordinal order.</summary>
