@@ -9,7 +9,7 @@ namespace Creatura.Cells.Tests;
 /// </summary>
 public sealed class SingleFileGuidanceTests
 {
-    private const string ToolInstall = "dotnet tool install --global Creatura.Cli";
+    private const string ToolRun = "dotnet tool run creatura ux";
     private const string DotnetRun = "dotnet run --project src/Creatura.Cli -- ux";
 
     [Theory]
@@ -34,7 +34,7 @@ public sealed class SingleFileGuidanceTests
     {
         var message = UxCommand.FallbackMessage();
 
-        Assert.Contains(ToolInstall, message);
+        Assert.Contains(ToolRun, message);
         Assert.Contains(DotnetRun, message);
         Assert.Contains("Playwright driver", message);
     }
@@ -80,7 +80,7 @@ public sealed class SingleFileGuidanceTests
 
         Assert.Equal(0, code);
         Assert.Contains("usage: creatura ux", output.ToString());
-        Assert.DoesNotContain(ToolInstall, output.ToString() + error.ToString());
+        Assert.DoesNotContain(ToolRun, output.ToString() + error.ToString());
         Assert.DoesNotContain(DotnetRun, output.ToString() + error.ToString());
     }
 }

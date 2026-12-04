@@ -540,9 +540,8 @@ public static class UxCommand
     /// <summary>What a single-file creatura prints for <c>creatura ux</c>: the missing driver and the two ways that work.</summary>
     public static string FallbackMessage() => """
         creatura ux needs Playwright's driver, and this single-file creatura does not ship it: no Playwright driver (.playwright) beside the executable.
-        run creatura ux from the .NET tool:
-          dotnet tool install --global Creatura.Cli
-          creatura ux run --demo
+        run it from inside the project folder, with its tool setup in place:
+          dotnet tool run creatura ux
         or from a clone of the repository:
           dotnet run --project src/Creatura.Cli -- ux
         (docs/ux-single-file.md)

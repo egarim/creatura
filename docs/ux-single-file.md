@@ -7,14 +7,15 @@ do not run from the single file. Bare `creatura ux` says so too. They stop befor
 driver, and exit non-zero (2 for bare `creatura ux`, 3 for `run` and `matrix`, as when no browser could be started).
 `ux adapter`, `ux list`, `ux compare`, `ux gate` and `ux judge` need no browser and run from the single file.
 
-To use `creatura ux`, install the .NET tool, which carries the driver beside its assemblies:
+To use `creatura ux`, run it through the project's own tool setup, inside the project folder (the .NET tool
+carries the driver beside its assemblies):
 
 ```sh
-dotnet tool install --global Creatura.Cli
-creatura ux run --demo
+dotnet tool run creatura ux
+dotnet tool run creatura ux run --demo
 ```
 
-or run it from a clone of the repository:
+or run it directly from a clone of the repository:
 
 ```sh
 dotnet run --project src/Creatura.Cli -- ux
