@@ -116,6 +116,15 @@ public sealed class TeamControl(string root)
 
     private string Baselines => System.IO.Path.Combine(Dir, "baselines");
 
+    /// <summary>The snapshot of a baseline's files, as <see cref="CreateBaseline"/> wrote it.</summary>
+    public string SnapshotOf(string name) => System.IO.Path.Combine(Baselines, name + ".files");
+
+    /// <summary>The target a path really names, following every symbolic link on the way (docs/design-team.md).</summary>
+    public static string RealTarget(string path) => RealPath(path);
+
+    /// <summary>Whether <paramref name="path"/> lands inside <paramref name="workspace"/> once every link is followed.</summary>
+    public static bool ResolvesInside(string workspace, string path) => Inside(workspace, path);
+
     private string Tasks => System.IO.Path.Combine(Dir, "tasks");
 
     private string Runs => System.IO.Path.Combine(Dir, "runs");
