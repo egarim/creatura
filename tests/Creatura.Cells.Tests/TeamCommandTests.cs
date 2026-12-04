@@ -162,6 +162,33 @@ public sealed class TeamCommandTests : IDisposable
         Assert.Equal(0, Cli("ledger", "verify").Code);
     }
 
+    [Fact]
+    public void A_write_through_a_link_inside_the_workspace_that_leads_outside_is_refused_by_its_real_target()
+    {
+        var id = Task("write link/escape.txt: escaped\nwrite after.txt: never", "{\"denyWriteOutsideWorkspace\": true}");
+        var outsideDir = Path.Combine(_dir.Path, "outside");
+        Directory.CreateDirectory(outsideDir);
+        var outside = Path.Combine(outsideDir, "escape.txt");
+
+        // The workspace holds exactly the baseline plus a link whose target is outside it: nothing is written through it.
+        var workspace = Path.Combine(_dir.Path, "ws-link");
+        Directory.CreateDirectory(Path.Combine(workspace, "src"));
+        File.Copy(Path.Combine(Repo, "src", "main.txt"), Path.Combine(workspace, "src", "main.txt"));
+        Directory.CreateSymbolicLink(Path.Combine(workspace, "link"), outsideDir);
+
+        var (code, output, _) = Cli("team", "run", "--task", id, "--agent", "claude-code", "--workspace", workspace);
+
+        Assert.NotEqual(0, code);
+        Assert.False(File.Exists(outside));
+        Assert.False(File.Exists(Path.Combine(workspace, "after.txt")));
+        var run = RunRecord(output);
+        Assert.Equal("guardrail_violation", run.GetProperty("status").GetString());
+        Assert.Equal("denyWriteOutsideWorkspace", run.GetProperty("violation").GetProperty("rule").GetString());
+        var payload = LedgerPayload(Home, run.GetProperty("runId").GetString()!);
+        Assert.Equal("guardrail_violation", payload.GetProperty("status").GetString());
+        Assert.Equal(0, Cli("ledger", "verify").Code);
+    }
+
     [Theory]
     [InlineData("write a.txt: ok\nthink 5\nwrite b.txt: never", "duration")]
     [InlineData("write a.txt: ok\nwrite b.txt: this line is far longer than ten tokens could ever pay for\nwrite c.txt: never", "tokens")]

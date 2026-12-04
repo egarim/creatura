@@ -297,8 +297,49 @@ public sealed class TeamControl(string root)
 
     private static string Describe(TeamToolCall call) => call.Tool == "think" ? $"think {call.Seconds:0.###}s" : $"{call.Tool} {call.Path}";
 
-    private static bool Inside(string workspace, string path) =>
-        path == workspace || path.StartsWith(workspace.TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    /// <summary>Whether <paramref name="path"/> lands inside <paramref name="workspace"/> once every symbolic link on the way is followed.</summary>
+    private static bool Inside(string workspace, string path)
+    {
+        var ws = RealPath(workspace);
+        var real = RealPath(path);
+        return real == ws || real.StartsWith(ws.TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The target a path really names: each component that is a symbolic link is replaced by its final target, so a link
+    /// inside the workspace cannot lead a write outside it. The non-existing tail is kept as written.
+    /// </summary>
+    private static string RealPath(string path) => RealPath(path, 0);
+
+    private static string RealPath(string path, int depth)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        var root = System.IO.Path.GetPathRoot(full) ?? "";
+        var current = root;
+        foreach (var part in full[root.Length..].Split([System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = System.IO.Path.Combine(current, part);
+            if (LinkTarget(current) is { } target) current = depth < 32 ? RealPath(target, depth + 1) : target;
+        }
+
+        return current;
+    }
+
+    /// <summary>The final target of <paramref name="path"/> when it is a symbolic link; null when it is not one.</summary>
+    private static string? LinkTarget(string path)
+    {
+        foreach (var info in new FileSystemInfo[] { new FileInfo(path), new DirectoryInfo(path) })
+        {
+            try
+            {
+                if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target) return System.IO.Path.GetFullPath(target.FullName);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        return null;
+    }
 
     /// <summary>An empty or missing workspace gets the baseline's snapshot; one that already holds the baseline is used as it is.</summary>
     private void PrepareWorkspace(string ws, TeamBaseline baseline)
