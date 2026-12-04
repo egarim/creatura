@@ -137,10 +137,11 @@ public sealed class EfLedgerSync(Func<string, ILedgerStore> openLedger, Func<IRe
         var builder = new SqliteConnectionStringBuilder(connectionString ?? DefaultConnectionString(remoteLedger)) { Pooling = false };
         // The delta store holds ledger entries and operations: create it, and its folder, owner-only before SQLite
         // does, so its own files (the WAL and shared memory) inherit the mode; a file that already exists is restricted
-        // to its owner too. In-memory databases have nothing to guard.
+        // to its owner too, and so is a folder that already exists. In-memory databases have nothing to guard.
         var path = DatabaseFile(builder.DataSource);
         if (path is not null)
         {
+            OwnerOnly.RestrictDirectory(Path.GetDirectoryName(path)!);
             try
             {
                 if (!File.Exists(path)) OwnerOnly.WriteNew(path, []);

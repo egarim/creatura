@@ -68,6 +68,28 @@ public static class OwnerOnly
         }
     }
 
+    /// <summary>Creates a directory owner-only, or restricts one that already exists: mode 700 on Unix, the current user alone on Windows.</summary>
+    public static void RestrictDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            CreateDirectory(path);
+            return;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            new DirectoryInfo(path).SetAccessControl(security);
+        }
+        else
+        {
+            File.SetUnixFileMode(path, DirectoryMode);
+        }
+    }
+
     /// <summary>True when nobody but the owner can read or write the file (always true on Windows, where the access list is inherited).</summary>
     public static bool IsOwnerOnly(string path) =>
         OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) == 0;
