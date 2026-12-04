@@ -136,13 +136,11 @@ public sealed class EfLedgerSync(Func<string, ILedgerStore> openLedger, Func<IRe
         // No pooling: a pooled connection keeps the file open after the sync, and a caller may move or delete it.
         var builder = new SqliteConnectionStringBuilder(connectionString ?? DefaultConnectionString(remoteLedger)) { Pooling = false };
         // The delta store holds ledger entries and operations: create it, and its folder, owner-only before SQLite
-        // does, so its own files (the WAL and shared memory) inherit the mode. In-memory databases have nothing to guard.
-        var dataSource = builder.DataSource;
-        if (!string.IsNullOrEmpty(dataSource)
-            && !string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase)
-            && !dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        // does, so its own files (the WAL and shared memory) inherit the mode; a file that already exists is restricted
+        // to its owner too. In-memory databases have nothing to guard.
+        var path = DatabaseFile(builder.DataSource);
+        if (path is not null)
         {
-            var path = Path.GetFullPath(dataSource);
             try
             {
                 if (!File.Exists(path)) OwnerOnly.WriteNew(path, []);
@@ -151,11 +149,27 @@ public sealed class EfLedgerSync(Func<string, ILedgerStore> openLedger, Func<IRe
             {
                 // Another process created it first.
             }
+            OwnerOnly.Restrict(path);
         }
         var options = new DbContextOptionsBuilder<LedgerDeltaDbContext>().UseSqlite(builder.ToString()).Options;
         var context = new LedgerDeltaDbContext(options);
         context.Database.EnsureCreated();
         return new EfDeltaStore(context);
+    }
+
+    /// <summary>The full path of the database file a data source names, a <c>file:</c> URI included; null for an in-memory database.</summary>
+    internal static string? DatabaseFile(string? dataSource)
+    {
+        if (string.IsNullOrEmpty(dataSource) || string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return Path.GetFullPath(dataSource);
+        var query = dataSource.IndexOf('?');
+        var parameters = query < 0 ? "" : dataSource[(query + 1)..];
+        if (parameters.Split('&').Any(p => string.Equals(p, "mode=memory", StringComparison.OrdinalIgnoreCase))) return null;
+        var location = query < 0 ? dataSource : dataSource[..query];
+        var path = location.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+            ? new Uri(location).LocalPath
+            : Uri.UnescapeDataString(location["file:".Length..]);
+        return string.IsNullOrEmpty(path) || path == ":memory:" ? null : Path.GetFullPath(path);
     }
 }
 

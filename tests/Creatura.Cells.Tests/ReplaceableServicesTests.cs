@@ -244,6 +244,42 @@ public sealed class ReplaceableServicesTests
     }
 
     [Fact]
+    public async Task ReplaceableServices_AnExistingEfDeltaStoreNamedByAFileUriIsMadeOwnerOnly()
+    {
+        using var dir = new TempHome();
+        var deltas = Path.Combine(dir.Path, "existing-deltas.db");
+        File.WriteAllBytes(deltas, []);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(deltas, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Creatura:LedgerSync:Provider"] = "EF",
+            ["Creatura:LedgerSync:ConnectionString"] = $"Data Source={new Uri(deltas).AbsoluteUri}",
+        }).Build();
+        using var provider = new ServiceCollection()
+            .AddCreaturaServices(new CellHome(dir.Path))
+            .AddLedgerSync(configuration)
+            .BuildServiceProvider();
+        var home = provider.GetRequiredService<CellHome>();
+        using var owner = home.EnsureOwner(out _);
+        var (local, remote) = TwoLedgers(dir, home, owner.PublicKey);
+
+        await provider.GetRequiredService<ILedgerSync>().SyncAsync(local, remote, CancellationToken.None);
+
+        Assert.True(OwnerOnly.IsOwnerOnly(deltas), "an existing EF delta store stays readable by others");
+    }
+
+    [Fact]
+    public void ReplaceableServices_TheSqliteLedgerStoreOpensInTheChosenHome()
+    {
+        using var dir = new TempHome();
+
+        var store = CreaturaServices.Resolve<ILedgerStore>(new CellHome(dir.Path));
+
+        var sqlite = Assert.IsType<SqliteLedgerStore>(store);
+        Assert.StartsWith(Path.GetFullPath(dir.Path), Path.GetFullPath(sqlite.Path));
+    }
+
+    [Fact]
     public void ReplaceableServices_AnUnknownSyncProviderIsRefused()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Creatura:LedgerSync:Provider"] = "carrier-pigeon" }).Build();

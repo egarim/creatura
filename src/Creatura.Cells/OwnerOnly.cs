@@ -52,6 +52,22 @@ public static class OwnerOnly
         File.Move(temporary, full, overwrite: true);
     }
 
+    /// <summary>Restricts a file that already exists to its owner: mode 600 on Unix, the current user alone on Windows.</summary>
+    public static void Restrict(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl, AccessControlType.Allow));
+            new FileInfo(path).SetAccessControl(security);
+        }
+        else
+        {
+            File.SetUnixFileMode(path, FileMode_);
+        }
+    }
+
     /// <summary>True when nobody but the owner can read or write the file (always true on Windows, where the access list is inherited).</summary>
     public static bool IsOwnerOnly(string path) =>
         OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) == 0;
