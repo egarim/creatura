@@ -654,9 +654,18 @@ each endpoint by environment variable only, never by value:
   "persona": { "urlEnv": "PERSONA_URL", "keyEnv": "PERSONA_KEY", "model": "…" },
   "judge":   { "urlEnv": "JUDGE_URL",   "keyEnv": "JUDGE_KEY",   "model": "…" },
   "vision":  { "urlEnv": "VISION_URL",  "keyEnv": "VISION_KEY",  "model": "…" },
-  "inputPerMillion": 0, "outputPerMillion": 0
+  "prices": {
+    "<persona model>": { "inputPerMillion": 0, "outputPerMillion": 0 },
+    "<judge model>":   { "inputPerMillion": 0, "outputPerMillion": 0 },
+    "<vision model>":  { "inputPerMillion": 0, "outputPerMillion": 0 }
+  }
 }
 ```
+
+`prices` is the owner's price list: USD per million prompt and reply tokens for each model, set in the project's own
+run config (not in this repository) and kept up to date by hand. `PaidRunConfig.Meter()` reads it; a model missing
+from the list gets no quote, so its call is not made and the run stops with `unpriced_model`. Without a list the single
+`inputPerMillion`/`outputPerMillion` pair prices every model.
 
 Each transport posts an OpenAI-shaped chat body to its URL, with a bearer key when the config names one. Before every
 call the meter's quote (the most the call may cost) is checked against the **total cap** ($10, with what
@@ -664,7 +673,8 @@ call the meter's quote (the most the call may cost) is checked against the **tot
 not made: the run stops with `total_cap_exceeded` or `cost_cap_exceeded`. Every run writes `runs/<run-id>/summary.json`
 (run id, status, cost, per-model usage, transcript) and `transcript.json`, and adds its cost to `runs/total-spend.json`.
 These cost records are their own files; the ledger and its entries are not touched, and neither is the judge/human-check
-protocol.
+protocol: when the scenario carries the person's record (`PersonRecord`), the paid judge's findings are checked
+against it like any judge's, and a verdict that disagrees stops the run with `judge_check_failed`.
 
 ## Decisions for the owner
 

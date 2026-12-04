@@ -161,6 +161,35 @@ public sealed class TokenPriceMeter(decimal inputPerMillion, decimal outputPerMi
     private decimal Price(long prompt, long completion) => (prompt * inputPerMillion + completion * outputPerMillion) / 1_000_000m;
 }
 
+/// <summary>One model's price in the owner's price list: USD per million prompt and reply tokens.</summary>
+public sealed record ModelPrice
+{
+    public decimal InputPerMillion { get; init; }
+
+    public decimal OutputPerMillion { get; init; }
+}
+
+/// <summary>A paid call to a model the owner's price list does not name: it is refused, never guessed at.</summary>
+public sealed class UnpricedModelException(string model)
+    : InvalidOperationException($"the model '{model}' has no price in the run config's price list; the owner adds it to \"prices\"")
+{
+    public string Model { get; } = model;
+}
+
+/// <summary>
+/// A meter from the price list the project owner keeps in the run config (<c>prices</c>, per model name). The list is
+/// kept up to date by hand; a model not in it gets no quote, so its call is never made.
+/// </summary>
+public sealed class PriceListMeter(IReadOnlyDictionary<string, ModelPrice> prices) : ICostMeter
+{
+    private TokenPriceMeter For(string model) =>
+        prices.TryGetValue(model, out var p) ? new TokenPriceMeter(p.InputPerMillion, p.OutputPerMillion) : throw new UnpricedModelException(model);
+
+    public decimal Quote(PaidCall call) => For(call.Model).Quote(call);
+
+    public decimal Charge(PaidCall call, PaidReply reply) => For(call.Model).Charge(call, reply);
+}
+
 /// <summary>Where one seat's model lives, by environment-variable name only: the URL's variable, the key's, and the model's name.</summary>
 public sealed record PaidEndpointConfig
 {
@@ -203,6 +232,16 @@ public sealed record PaidRunConfig
 
     /// <summary>USD per million reply tokens, for the default meter.</summary>
     public decimal OutputPerMillion { get; init; }
+
+    /// <summary>The owner's price list, per model name; kept up to date by hand. <see cref="Meter"/> reads it.</summary>
+    public Dictionary<string, ModelPrice>? Prices { get; init; }
+
+    /// <summary>
+    /// The meter for this run: the owner's price list when the config has one, else the single per-million price.
+    /// </summary>
+    public ICostMeter Meter() => Prices is { Count: > 0 } p
+        ? new PriceListMeter(new Dictionary<string, ModelPrice>(p, StringComparer.Ordinal))
+        : new TokenPriceMeter(InputPerMillion, OutputPerMillion);
 
     [JsonIgnore]
     public bool IsPaid => string.Equals(ModelProvider, Paid, StringComparison.OrdinalIgnoreCase);
@@ -294,8 +333,43 @@ public static class PaidSpend
 /// The paid web-world scenario: a persona with a goal in front of a screen. The vision model reads the screen, the persona
 /// says what it does next, the judge reads the transcript. Fictional data only.
 /// </summary>
-public sealed record PaidWebScenario(string Id, string Persona, string Goal, string Screen)
+/// <param name="PersonRecord">The findings a person recorded for this scenario; the judge's verdict is checked against
+/// them, as in every web world, and a run whose verdict disagrees fails. Null when no person has recorded one.</param>
+public sealed record PaidWebScenario(string Id, string Persona, string Goal, string Screen, IReadOnlyList<string>? PersonRecord = null)
 {
+    /// <summary>
+    /// Checks the judge's reply against the person's record: the findings it names, as a set, must be the person's.
+    /// Null when they agree (or no person has recorded the scenario), else why not.
+    /// </summary>
+    public string? CheckVerdict(string judgeReply)
+    {
+        if (PersonRecord is null) return null;
+        var given = ParseFindings(judgeReply);
+        if (given is null) return "the judge's verdict could not be read, so it cannot be checked against the person's record";
+        var want = PersonRecord.Select(f => f.Trim().ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        return want.SetEquals(given)
+            ? null
+            : $"the judge said [{string.Join(", ", given.Order(StringComparer.Ordinal))}], the person's record says [{string.Join(", ", want.Order(StringComparer.Ordinal))}]";
+    }
+
+    private static HashSet<string>? ParseFindings(string content)
+    {
+        var start = content.IndexOf('{');
+        var end = content.LastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(content[start..(end + 1)]);
+            if (!doc.RootElement.TryGetProperty("findings", out var list) || list.ValueKind != JsonValueKind.Array) return null;
+            return list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!.Trim().ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The bundled notes demo, its first screen as text.</summary>
     public static readonly PaidWebScenario Demo = new("notes-remember-milk",
         "Sam, 70, reads slowly and taps carefully on a phone.",
@@ -329,6 +403,8 @@ public sealed record PaidRunRecord
     public const string CostCapExceeded = "cost_cap_exceeded";
     public const string TotalCapExceeded = "total_cap_exceeded";
     public const string Failed = "failed";
+    public const string Unpriced = "unpriced_model";
+    public const string JudgeCheckFailed = "judge_check_failed";
 
     public required string RunId { get; init; }
 
@@ -404,7 +480,18 @@ public static class PaidRunner
         {
             var transport = transports.For(role);
             var call = new PaidCall(role, transport.Model, system, prompt(), config.MaxTokens);
-            var quote = transport.IsStub ? 0m : meter.Quote(call);
+            decimal quote;
+            try
+            {
+                quote = transport.IsStub ? 0m : meter.Quote(call);
+            }
+            catch (UnpricedModelException e)
+            {
+                status = PaidRunRecord.Unpriced;
+                detail = e.Message;
+                break;
+            }
+
             if (totalBefore + spent + quote > config.TotalCapUsd)
             {
                 status = PaidRunRecord.TotalCapExceeded;
@@ -447,6 +534,14 @@ public static class PaidRunner
                 CompletionTokens = Add(u.CompletionTokens, reply.CompletionTokens),
                 CostUsd = u.CostUsd + cost,
             };
+            if (role == PaidRoles.Judge && scenario.CheckVerdict(reply.Content) is { } disagreement)
+            {
+                // The paid judge is held to the person's record like any judge: a verdict that fails it fails the run.
+                status = PaidRunRecord.JudgeCheckFailed;
+                detail = disagreement;
+                break;
+            }
+
             if (spent > config.RunCapUsd)
             {
                 // The charge came in over the quote: nothing more is called.
