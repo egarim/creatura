@@ -1059,3 +1059,19 @@ old evidence, and the tuned change threshold of 0.5 rarely fires.
 **What this suggests next** (proposals, not results): measure drift on the kinds that matter after the change, not on
 every kind; bring back fading of old evidence for drift (v2 dropped the discount), tuned with drift in the tiebreak; and
 compare every learner with the fair oracle from now on.
+
+## AXI on the Microsoft Agent Framework host (T-CRE-13)
+
+`src/Creatura.Hosts.AgentFramework/Axi/AxiIntegration.cs` maps the four AXI ideas onto an Agent Framework agent,
+seen through `IAxiAgent` (its id, the `AIFunction` tools it exposes, and a run that reports its turns):
+
+| AXI idea | Service | What it does |
+|---|---|---|
+| Capability candidates | `IAxiCapabilityMapper` | One candidate per exposed function, with the function's name and description. |
+| Task proposals | `IAxiTaskProposalHandler` | Records the task (`Id`, `Name`, `Payload`), runs the agent, returns a receipt with the agent's run id. |
+| Agent events | `IAxiEventPublisher` | An in-memory stream: `RunStarted`, then each `TurnStarted`/`TurnCompleted`, then `RunCompleted`, all carrying the task id and agent id. |
+| Outcomes | `IAxiOutcomeMapper` | `Succeeded` with the output, or `Failed` with the agent's error text exactly as given (never wrapped). |
+
+`services.AddAxiAgentFrameworkIntegration()` registers all four as singletons and returns the same collection.
+`tests/Creatura.Hosts.AgentFramework.Tests/AxiIntegrationTests.cs` proves each one with a fake agent; nothing calls a
+model.
