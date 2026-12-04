@@ -87,10 +87,12 @@ public static class UxCommand
     public static async Task<int> Run(string[] args, TextWriter output, TextWriter error)
     {
         var verb = args.Length > 1 ? args[1] : null;
-        if (verb is null or "run" or "matrix" && !args.Contains("--help") && !args.Contains("-h")
-            && DriverMissing(AssemblyLocation(), DriverSearchPath()))
+        var guidance = verb is null or "run" or "matrix" && !args.Contains("--help") && !args.Contains("-h")
+            ? GuidanceMessage(AssemblyLocation(), DriverSearchPath())
+            : null;
+        if (guidance is not null)
         {
-            error.WriteLine(FallbackMessage());
+            error.WriteLine(guidance);
             return verb is null ? 2 : 3;
         }
 
@@ -536,6 +538,13 @@ public static class UxCommand
     /// </summary>
     public static bool DriverMissing(string? assemblyLocation, string driverSearchPath) =>
         IsSingleFile(assemblyLocation) && !Directory.Exists(Path.Combine(driverSearchPath, ".playwright"));
+
+    /// <summary>
+    /// The fallback to print for <c>creatura ux</c>, or <c>null</c> when nothing should be printed: the driver is
+    /// available (a real assembly location, or a <c>.playwright</c> folder beside the single file).
+    /// </summary>
+    public static string? GuidanceMessage(string? assemblyLocation, string driverSearchPath) =>
+        DriverMissing(assemblyLocation, driverSearchPath) ? FallbackMessage() : null;
 
     /// <summary>What a single-file creatura prints for <c>creatura ux</c>: the missing driver and the two ways that work.</summary>
     public static string FallbackMessage() => """

@@ -63,6 +63,34 @@ public sealed class SingleFileGuidanceTests
     }
 
     [Fact]
+    public void GuidanceMessageIsNotReturnedWhenTheDriverIsAvailable()
+    {
+        // The guidance logic must produce no fallback when a Playwright driver sits beside a single file.
+        var folder = Path.Combine(Path.GetTempPath(), "creatura-guidance-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(folder, ".playwright"));
+        try
+        {
+            Assert.Null(UxCommand.GuidanceMessage("", folder));
+            Assert.Null(UxCommand.GuidanceMessage(typeof(UxCommand).Assembly.Location, Path.GetTempPath()));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GuidanceMessageIsTheFallbackWhenTheDriverIsMissing()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "creatura-guidance-missing-" + Guid.NewGuid().ToString("N"));
+        var message = UxCommand.GuidanceMessage("", folder);
+
+        Assert.NotNull(message);
+        Assert.Contains(ToolRun, message);
+        Assert.Contains(DotnetRun, message);
+    }
+
+    [Fact]
     public void GuidanceBranchIsNotTakenWhenTheAssemblyHasARealLocation()
     {
         // dotnet run and the .NET tool have a real assembly location, so no driver check can fire.
