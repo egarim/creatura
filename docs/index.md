@@ -51,9 +51,13 @@ agent tools around it, as hosts and as cells.
 - [Web worlds](design-web-worlds.md): a persona uses a real web app through Playwright, sees only the visible text
   and the numbered controls, and is judged by the app's own data; barriers between the browser and the app (phase 1
   built, with an offline demo).
+- [The PhotoSet matrix](photoset-matrix.md): a 20-cell web-world matrix judged offline and checked against the
+  owner's 3-point rubric, passing at 19/20 or better (W9).
 - [Terminal worlds](design-terminal-worlds.md): an agent drives a real terminal application through Sentiora's PTY
   runtime, sees the rendered screen as a report, and is judged by an independent check of the application's outcome;
   a scripted terminal runs the scenarios offline (v1 built; not yet wired into `creatura run`).
+- [Instruments over MCP](design-instruments.md): deterministic capabilities a creature uses as MCP tools, each use
+  recorded with its inputs and output in a hash-chained ledger that can be replayed and checked (T-CRE-03, built).
 - [Setting up a model for the convoy](convoy-models.md).
 - [The replay format](replay-format.md): how a UI watches a run.
 - [Sources](sources.md): whose public work the designs read, in the author's words.
