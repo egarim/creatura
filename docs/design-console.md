@@ -120,6 +120,53 @@ One table over matrix reports, bench results and two-creatures summaries; rating
 - U4.1 The three report kinds load into one table with the same columns; a missing value is blank, not zero.
 - U4.2 Sorting by any column is stable and Enter opens the row's Run.
 
+### U4: Compare
+
+Two runs of the catalog side by side, on the page. **Read-only**: the view only reads; it never writes, moves or
+deletes a run, a replay or a ledger file, and the page has no action that could.
+
+**Route.** `GET /compare` answers with an HTML page (`data-testid="u4-compare"`): two selects, Run A
+(`name="a"`, `data-testid="run-selector-a"`) and Run B (`name="b"`, `data-testid="run-selector-b"`), whose options are
+the catalog's runs, and a Compare button (`data-testid="compare-button"`). The button submits the two selects back
+to the same route, `GET /compare?a=<id>&b=<id>`; the page has no script. A run on the run screen links to
+`/compare?a=<its id>`.
+
+**Data sources.** The runs the console already lists under `--runs` (`RunCatalog`), asked for by the same ids as
+`/api/run/<id>`, and read through the same reader as the Run view (`RunModel`, files opened for reading only and
+shared). For a two-creatures record the first view, both creatures together, is compared. Nothing else is read.
+
+**Usage.** Pick a run in each select and press Compare. The page then shows the comparison table
+(`data-testid="comparison-table"`), columns `metric`, `Run A value`, `Run B value`, `difference` (Run B against
+Run A), one row per metric in this order:
+
+- **turns**: the ticks that have rows, the judge's verdict tick not counted; difference signed (`+1`).
+- **verdict**: `Running` with no end line, `Failed` when an end measure `allServed`, `success` or `passed` is false,
+  else `Completed`; difference `same` or `differs`.
+- **duration**: the last minus the first `at` of the run's rows, `hh:mm:ss` (blank when no row has one); difference
+  signed.
+- **ledger entry count**: the rows of ledger work, `claim`, `takeover` and `release`; difference signed.
+
+Under the table, the entries the two runs do not share (`data-testid="comparison-entries"`): an entry is a row,
+matched between the runs by its type, cell and act as many times as it occurs; one in Run A only is **added**, one in
+Run B only is **removed**. The service is `RunCompare` and the page `CompareScreen`
+(`src/Creatura.Operator/CompareScreen.cs`); every value from a run is HTML-escaped.
+
+Both selects on the same run: no table, the error `Select two different runs to compare`
+(`data-testid="compare-error"`). One select empty: `Select two runs to compare`. An id the catalog does not list:
+404 with `unknown run: <id>`. Checks: `tests/Creatura.Operator.Tests/CompareTests.cs`, including one that hashes
+(SHA-256) every file of two run folders before and after a compare and finds them unchanged.
+
+One command runs those checks and records the outcome:
+
+```sh
+tests/run-compare-check.sh
+```
+
+It runs the `CompareTests` class and writes `pass` or `fail` to
+`tests/Creatura.Operator.Tests/bin/compare-check-result.txt` (a path may be passed as its one argument; `bin/` is
+git-ignored), exiting non-zero when the tests fail. The sortable table
+over matrix reports, bench results and two-creatures summaries above is still to come.
+
 ### Slice U5: the page
 
 The stream page gains the three views from the same JSON. Checks: U1.1, U3.1 and U4.1 pass against the page's
