@@ -38,7 +38,7 @@ A real plugin on this model exists since 2026-11-11: the bestiary's reel-studio 
 
 ## Decisions
 
-1. **AXI is a vocabulary, not a component, on this side.** Creatura keeps its own names everywhere. AXI's names appear only in the example's JSON and in the glossary above. There is no AXI object model inside Creatura and nothing to keep in sync.
+1. **AXI is a vocabulary, not a component, on this side.** Creatura keeps its own names everywhere. AXI's names appear only in the example's JSON and in the glossary above. There is no AXI object model inside Creatura and nothing to keep in sync. *Amended by T-CRE-13:* the Agent Framework host carries four small AXI records, a recorder and a middleware in `Creatura.Hosts.AgentFramework.Axi` (see "The AXI records on the Agent Framework host" below); the Core and the other hosts still have none.
 2. **AXI does not steer Creatura's agents.** §20 is already the control layer's job. AXI reads those signals as events and may propose; the regulators decide.
 3. **The two frameworks share four JSON shapes,** not a C# package: capability candidate, task proposal, agent event, outcome. This avoids a dependency between the frameworks and the licence mismatch (Creatura is PolyForm Noncommercial; Singular is a separate product).
 4. **The outcome shape keeps Creatura's verdicts.** AXI's list (succeeded, cancelled, failed) has no "lied". The virtual TikTok is about exactly that gap, so the outcome carries *reported* and *confirmed* separately; mapping a lie to "succeeded" would lose the signal.
@@ -82,6 +82,37 @@ Event kinds: `task.started`, `plan.generated`, `tool.started`, `tool.completed`,
 `approval.requested`, `approval.accepted`, `approval.rejected`, `task.completed`, `task.cancelled`, `task.handed-off`.
 `tool.lied` and the `reported` / `confirmed` split are Creatura's additions: without them a lie reads as a success.
 Outcome status: `succeeded`, `failed`, `cancelled`, `handed-off`.
+
+## The AXI records on the Agent Framework host (T-CRE-13, #62)
+
+The namespace `Creatura.Hosts.AgentFramework.Axi` (`src/Creatura.Hosts.AgentFramework/Axi/`) gives the Microsoft
+Agent Framework host in-process AXI records, a recorder and a middleware that records an agent run. It does not
+change the `axi/v1` envelope above, `samples/Axi` does not use it, and no other host has it.
+
+| type | properties (JSON name in camelCase) |
+|---|---|
+| `CapabilityCandidate` | `Id`, `Name`, `Description`, `InputSchema`, `OutputSchema` |
+| `TaskProposal` | `ProposalId`, `AgentId`, `CapabilityId`, `Reason`, `CreatedAtUtc` |
+| `AgentEvent` | `EventId`, `ProposalId`, `EventType`, `PayloadJson`, `Sequence`, `TimestampUtc` |
+| `Outcome` | `ProposalId`, `Status` (`completed` or `failed`), `Summary`, `ResultJson`, `StartedAtUtc`, `FinishedAtUtc`; `IsSuccess` is `Status == "completed"` and is not serialized |
+
+All four are records that round-trip through `System.Text.Json.JsonSerializer` with its default options; for example a
+`TaskProposal` serializes with a `proposalId` property and an `AgentEvent` with an `eventType` property.
+
+- **`AxiRecorder`** keeps every record added with `Add` in memory, in order (`Entries`). `GetProposal(id)` returns
+  the proposal with that id and the events and outcomes that name it (an `AxiProposalRecord`), or null.
+- **`AxiAgentMiddleware(recorder, proposalId, clock?)`** wraps one run: `RunAsync(run, cancellationToken)` records an
+  `AgentEvent` with `EventType = "started"` before calling `run`, then an `Outcome` with `Status = "completed"` when
+  it returns, or `Status = "failed"` (the exception's message as `Summary`) when it throws, and rethrows.
+
+They record and nothing else: no network, no model call, and nothing here changes a regulator, a permission or what
+the control layer offers the model (decision 2 holds). The tests are `AxiTests` in
+`tests/Creatura.Hosts.AgentFramework.Tests`, namespace `Creatura.Hosts.AgentFramework.Axi.Tests`:
+`dotnet test Creatura.slnx --filter "FullyQualifiedName~Creatura.Hosts.AgentFramework.Axi"`.
+
+Result recorded 2026-12-01, on the branch with `main` (3f9b70c) merged in: that command exits 0 with 10 passed,
+0 failed, 0 skipped (all in `Creatura.Hosts.AgentFramework.Tests`). The wider finish filter (everything except
+`WebConsoleTests`, `UxCommandTests` and `Creatura.Worlds.Web.Tests`) also exits 0, with no failures in any test project.
 
 ## The example: samples/Axi (slice C, #66)
 
@@ -332,7 +363,7 @@ All of these are read from the records and the profiles after the runs by one sm
 
 ## What this note does not cover
 
-An `src/Creatura.Axi` project, an AXI object model, a new event bus, capability registry, approval system, planner, memory store or report format, any ML, and anything that lets AXI change a regulator, a permission, a system prompt or a safety rule.
+An `src/Creatura.Axi` project, an AXI object model beyond the Agent Framework host's records (T-CRE-13), a new event bus, capability registry, approval system, planner, memory store or report format, any ML, and anything that lets AXI change a regulator, a permission, a system prompt or a safety rule.
 
 ## Production side (Singular ADR-0108)
 
@@ -1028,3 +1059,19 @@ old evidence, and the tuned change threshold of 0.5 rarely fires.
 **What this suggests next** (proposals, not results): measure drift on the kinds that matter after the change, not on
 every kind; bring back fading of old evidence for drift (v2 dropped the discount), tuned with drift in the tiebreak; and
 compare every learner with the fair oracle from now on.
+
+## AXI on the Microsoft Agent Framework host (T-CRE-13)
+
+`src/Creatura.Hosts.AgentFramework/Axi/AxiIntegration.cs` maps the four AXI ideas onto an Agent Framework agent,
+seen through `IAxiAgent` (its id, the `AIFunction` tools it exposes, and a run that reports its turns):
+
+| AXI idea | Service | What it does |
+|---|---|---|
+| Capability candidates | `IAxiCapabilityMapper` | One candidate per exposed function, with the function's name and description. |
+| Task proposals | `IAxiTaskProposalHandler` | Records the task (`Id`, `Name`, `Payload`), runs the agent, returns a receipt with the agent's run id. |
+| Agent events | `IAxiEventPublisher` | An in-memory stream: `RunStarted`, then each `TurnStarted`/`TurnCompleted`, then `RunCompleted`, all carrying the task id and agent id. |
+| Outcomes | `IAxiOutcomeMapper` | `Succeeded` with the output, or `Failed` with the agent's error text exactly as given (never wrapped). |
+
+`services.AddAxiAgentFrameworkIntegration()` registers all four as singletons and returns the same collection.
+`tests/Creatura.Hosts.AgentFramework.Tests/AxiIntegrationTests.cs` proves each one with a fake agent; nothing calls a
+model.
