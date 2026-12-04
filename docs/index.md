@@ -56,6 +56,8 @@ agent tools around it, as hosts and as cells.
 - [Terminal worlds](design-terminal-worlds.md): an agent drives a real terminal application through Sentiora's PTY
   runtime, sees the rendered screen as a report, and is judged by an independent check of the application's outcome;
   a scripted terminal runs the scenarios offline (v1 built; not yet wired into `creatura run`).
+- [Instruments over MCP](design-instruments.md): deterministic capabilities a creature uses as MCP tools, each use
+  recorded with its inputs and output in a hash-chained ledger that can be replayed and checked (T-CRE-03, built).
 - [Setting up a model for the convoy](convoy-models.md).
 - [The replay format](replay-format.md): how a UI watches a run.
 - [Sources](sources.md): whose public work the designs read, in the author's words.
