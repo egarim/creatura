@@ -8,6 +8,7 @@ using Terminal.Gui.App;
 //   creatura-console --watch <replay.jsonl>          the same as run --follow
 //   creatura-console convert <two-creatures record> [--out <dir>]
 //   creatura-console fleet [--home <dir>] [--store json|sqlite] [--as <creatura>] [--creatura <command>] [--print]
+//   creatura-console context [the fleet's options]
 //   creatura-console web [--runs <dir>]... [--port <n>] [--no-open] [--hub <url>] [the fleet's options]
 //
 // --print writes the view as text and leaves (also when the output is not a terminal). Only convert writes, and only
@@ -37,6 +38,10 @@ namespace Creatura.Operator
                   stressed cells red, quiet ones dimmed. Enter shows a cell's activity, o offers it a goal (written
                   by creatura cell offer), r reads again. --as reads as that creatura of the home (the one its
                   hooks run as, e.g. claude-code); when the home has one endorsed creatura, that one.
+              creatura-console context [--home <dir>] [--store json|sqlite] [--as <creatura>] [--creatura <command>] [--print]
+                  the Context: every claim and hand-off of this home's ledger, oldest first, with its time, its
+                  event and the owner whose key endorsed its cell, a teammate's (creatura cell trust) included;
+                  read through creatura cell context --json. r reads again.
               creatura-console web [--runs <dir>]... [--port <n>] [--no-open] [--hub <url>] [--home <dir>] [--as <creatura>] [--creatura <command>]
                   the same in a browser, on 127.0.0.1 only (default port 7358), opened unless --no-open: the Fleet
                   and every run under the --runs folders (replays, web recordings, two-creatures records) as
@@ -56,6 +61,7 @@ namespace Creatura.Operator
 
             if (args[0] == "convert") return Convert(args[1..], output, error);
             if (args[0] == "fleet") return Fleet(args[1..], output, error, redirected, null);
+            if (args[0] == "context") return Context(args[1..], output, error, redirected, null);
             if (args[0] == "web") return Web(args[1..], output, error, null).GetAwaiter().GetResult();
 
             string? path = null;
@@ -214,6 +220,64 @@ namespace Creatura.Operator
 
             using var app = Application.Create().Init();
             using var screen = new FleetScreen(app, model);
+            app.Run(screen);
+            return 0;
+        }
+
+        /// <summary>The Context: read through <paramref name="cli"/> (the creatura command as a process when null), with the Fleet's options.</summary>
+        public static int Context(string[] args, TextWriter output, TextWriter error, bool redirected, ICellCommand? cli)
+        {
+            var home = new List<string>();
+            string? command = null;
+            string? creatura = null;
+            var print = redirected;
+            for (var i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--home" or "--store" when i + 1 < args.Length:
+                        home.Add(args[i]);
+                        home.Add(args[++i]);
+                        break;
+                    case "--creatura" when i + 1 < args.Length:
+                        command = args[++i];
+                        break;
+                    case "--as" when i + 1 < args.Length:
+                        creatura = args[++i];
+                        break;
+                    case "--print":
+                        print = true;
+                        break;
+                    default:
+                        error.WriteLine($"unknown argument '{args[i]}'");
+                        return 2;
+                }
+            }
+
+            creatura ??= EndorsedCreatura(home.SkipWhile(a => a != "--home").Skip(1).FirstOrDefault()
+                ?? Environment.GetEnvironmentVariable("CREATURA_HOME") ?? Creatura.Cells.CellHome.DefaultRoot);
+            if (creatura is not null)
+            {
+                home.Add("--creatura");
+                home.Add(creatura);
+            }
+
+            var model = new ContextModel(cli ?? new ProcessCellCommand(command), home);
+            if (print)
+            {
+                var snapshot = model.Read();
+                if (snapshot.Problem is { } problem)
+                {
+                    error.WriteLine("the Context could not be read: " + problem);
+                    return 1;
+                }
+
+                output.Write(Creatura.Cells.ContextView.Render(snapshot.Rows));
+                return 0;
+            }
+
+            using var app = Application.Create().Init();
+            using var screen = new ContextScreen(app, model);
             app.Run(screen);
             return 0;
         }
