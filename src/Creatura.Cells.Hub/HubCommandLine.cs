@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace Creatura.Cells.Hub;
 
 /// <summary>What the hub was asked to do: its options, the address it listens on, and where its trust came from.</summary>
@@ -10,7 +8,8 @@ public sealed record HubLaunch(HubOptions Options, string Listen, string Trusted
 /// <code>creatura-hub --listen &lt;address:port&gt; --trust &lt;owner keys file&gt; --data &lt;dir&gt;</code>
 /// <code>creatura-hub --listen &lt;address:port&gt; [--home &lt;dir&gt;]</code>
 /// The first is for a hub on a machine that holds no creatura key at all: it trusts the owner public keys in the file
-/// and never reads a private key (C19). The second is for the owner's own vessel and trusts the home's owner key.
+/// and never reads a private key (C19). The second is for the owner's own vessel and trusts the home's owner key and
+/// the teammates' owner keys the home trusts (<see cref="CellHome.LoadTeammates"/>).
 /// </summary>
 public static class HubCommandLine
 {
@@ -21,7 +20,8 @@ public static class HubCommandLine
           --trust    owner public keys to trust, one per line (`creatura cell owner-key --out <file>` writes one);
                      the hub then needs no creatura home and no private key
           --data     where the hub keeps hub.db (required with --trust unless --home is given)
-          --home     a creatura home: without --trust the hub trusts its owner key; its hub/ folder is the default --data
+          --home     a creatura home: without --trust the hub trusts its owner key and the teammates' keys it trusts
+                     (`creatura cell trust`); its hub/ folder is the default --data
         """;
 
     /// <summary>Throws <see cref="ArgumentException"/> with a message for the person when the arguments do not add up.</summary>
@@ -46,8 +46,9 @@ public static class HubCommandLine
         {
             var home = new CellHome(homeRoot ?? Environment.GetEnvironmentVariable("CREATURA_HOME"));
             using var owner = home.LoadOwner() ?? throw new ArgumentException($"no owner key under {home.Root}: give --trust <owner keys file> and --data <dir> instead");
-            owners = [owner.PublicKey];
-            from = $"the owner key of {home.Root}";
+            var teammates = home.LoadTeammates();
+            owners = [owner.PublicKey, .. teammates];
+            from = $"the owner key of {home.Root}" + (teammates.Count == 0 ? "" : $" and {teammates.Count} teammate{(teammates.Count == 1 ? "" : "s")}' (`creatura cell trust`)");
             data ??= Path.Combine(home.Root, "hub");
         }
 
@@ -62,27 +63,7 @@ public static class HubCommandLine
     /// </summary>
     public static IReadOnlyList<string> ReadTrustFile(string path)
     {
-        var keys = new List<string>();
-        var lineNumber = 0;
-        foreach (var raw in File.ReadLines(path))
-        {
-            lineNumber++;
-            var line = raw.Trim();
-            if (line.Length == 0 || line.StartsWith('#')) continue;
-            if (line.Contains("PRIVATE", StringComparison.OrdinalIgnoreCase) || line.StartsWith("-----", StringComparison.Ordinal))
-                throw new ArgumentException($"{path} line {lineNumber} looks like a PEM block, perhaps a private key: a trust file holds public keys only");
-            try
-            {
-                using var key = ECDsa.Create();
-                key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(line), out _);
-                if (key.KeySize != 256) throw new CryptographicException("not P-256");
-            }
-            catch (Exception e) when (e is FormatException or CryptographicException)
-            {
-                throw new ArgumentException($"{path} line {lineNumber} is not an ECDSA P-256 public key");
-            }
-            if (!keys.Contains(line, StringComparer.Ordinal)) keys.Add(line);
-        }
+        var keys = OwnerPublicKeys.Read(path);
         return keys.Count > 0 ? keys : throw new ArgumentException($"{path} holds no owner public key");
     }
 }

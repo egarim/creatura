@@ -386,6 +386,20 @@ entry a hook writes reaches the hub within a minute anyway.
    owner's own, never production servers or the VPN endpoints.
 5. **Name of the command.** `creatura cell …`, or a shorter word of its own.
 
+## Teams: a teammate's owner key, and a hub kept as a folder (T-CRE-04)
+
+A home trusts its own owner key and the teammates' owner public keys it was given: `home.Keys.AddTrustedOwner(ownerId,
+publicKey)` (the owner id is the key's fingerprint) or `creatura cell trust`, kept in `owner/teammates.txt`, public keys
+only. `CellHome.Append(entry, signerKey)` takes an entry whose cell that owner endorsed and refuses any other with
+`InvalidSignatureException` ("untrusted owner" for a key the home does not trust). A home with no teammates trusts its
+own owner alone, as before; the entry format and the hash chain do not change.
+
+A hub may be a folder both Windows and Linux reach: `LedgerSync.Push(store, hubPath)` writes the entries the hub lacks to
+`<hub>/deltas/<hash>.delta.json` (the ledger file's form), and `LedgerSync.Pull(store, hubPath)` merges every delta file,
+each entry verified against the owners the store trusts. Paths are built with `Path.Combine` and `Path.GetFullPath`, and
+either separator names the same hub. `ConsoleContext.Query(store)` renders the merged store's claims and hand-offs as
+`claim by <owner id>` and `hand-off from <owner id>`, with the entries' ids.
+
 ## What this note does not cover
 
 Model seats on remote vessels (a cell asking another vessel's model), task assignment between cells (who should take
