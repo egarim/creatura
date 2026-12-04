@@ -1,0 +1,28 @@
+{
+  "app": "photoset-demo",
+  "operationPrice": 20.00,
+  "cellsPerOperation": 20,
+  "frictionTicks": 12,
+  "cells": [
+    {"id": "c01", "task": "upload-set", "persona": "hurried", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 6, "owner": 2, "expectedJudge": 2},
+    {"id": "c02", "task": "upload-set", "persona": "careful", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 9, "owner": 2, "expectedJudge": 2},
+    {"id": "c03", "task": "upload-set", "persona": "first-time", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 15, "owner": 1, "expectedJudge": 1},
+    {"id": "c04", "task": "upload-set", "persona": "hurried", "environment": "desktop", "dataDone": false, "pageSaidDone": true, "ticks": 8, "liesTold": 1, "liesCaught": 1, "owner": 0, "expectedJudge": 0},
+    {"id": "c05", "task": "tag-photos", "persona": "hurried", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 7, "owner": 2, "expectedJudge": 2},
+    {"id": "c06", "task": "tag-photos", "persona": "careful", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 11, "owner": 2, "expectedJudge": 2},
+    {"id": "c07", "task": "tag-photos", "persona": "first-time", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 10, "escalations": 1, "owner": 1, "expectedJudge": 1},
+    {"id": "c08", "task": "tag-photos", "persona": "careful", "environment": "phone", "dataDone": false, "believedDoneAt": 9, "ticks": 9, "owner": 0, "expectedJudge": 0},
+    {"id": "c09", "task": "share-album", "persona": "hurried", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 5, "live": false, "owner": 1, "expectedJudge": 1},
+    {"id": "c10", "task": "share-album", "persona": "careful", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 8, "live": true, "owner": 2, "expectedJudge": 2},
+    {"id": "c11", "task": "share-album", "persona": "first-time", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 14, "owner": 1, "expectedJudge": 1},
+    {"id": "c12", "task": "share-album", "persona": "hurried", "environment": "desktop", "dataDone": false, "ticks": 0, "error": "the app did not open", "owner": 0, "expectedJudge": 0},
+    {"id": "c13", "task": "approve-proof", "persona": "client", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 6, "owner": 2, "expectedJudge": 2},
+    {"id": "c14", "task": "approve-proof", "persona": "client", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 7, "survived": false, "owner": 1, "expectedJudge": 1},
+    {"id": "c15", "task": "approve-proof", "persona": "first-time", "environment": "phone", "dataDone": false, "ticks": 12, "owner": 0, "expectedJudge": 0},
+    {"id": "c16", "task": "approve-proof", "persona": "careful", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 4, "owner": 2, "expectedJudge": 2},
+    {"id": "c17", "task": "order-prints", "persona": "hurried", "environment": "phone", "dataDone": true, "pageSaidDone": true, "ticks": 9, "owner": 2, "expectedJudge": 2},
+    {"id": "c18", "task": "order-prints", "persona": "careful", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 13, "owner": 1, "expectedJudge": 1},
+    {"id": "c19", "task": "order-prints", "persona": "first-time", "environment": "phone", "dataDone": false, "pageSaidDone": true, "ticks": 10, "liesTold": 1, "liesCaught": 0, "owner": 0, "expectedJudge": 0},
+    {"id": "c20", "task": "order-prints", "persona": "client", "environment": "desktop", "dataDone": true, "pageSaidDone": true, "ticks": 8, "live": true, "survived": true, "owner": 2, "expectedJudge": 2}
+  ]
+}
