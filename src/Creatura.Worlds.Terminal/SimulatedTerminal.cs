@@ -6,7 +6,7 @@ namespace Creatura.Worlds.Terminal;
 /// <summary>What a <see cref="SimulatedStep"/> reacts to.</summary>
 public enum SimulatedInput
 {
-    /// <summary>A change that happens with no input, once the waits on the terminal have waited its delay.</summary>
+    /// <summary>A change that happens with no input, after its delay from the first observation.</summary>
     None,
     Line,
     Type,
@@ -43,9 +43,7 @@ public sealed record SimulatedStep(SimulatedInput Kind, string? Input, string Sc
 /// A terminal that needs no process: a scripted screen that reacts to the input the world sends, changes on its own
 /// clock, and can exit. It exists so the world's tools, facts, bounds and verdicts run offline and deterministically;
 /// the world runs exactly the same code over it and over <see cref="SentioraTerminalDriver"/>. The simulation clock
-/// moves only while the world waits on the terminal (<see cref="WaitAsync"/>, <see cref="WaitForTextAsync"/>), by the
-/// time it waited and never past the wait's bound, so a delay is measured against the waits and not against how busy
-/// the machine is: a 150ms wait never sees an 800ms reply, and a no-input redraw never happens before a read.
+/// starts at the first observation, so a no-input redraw can never happen before the opening screen was read.
 /// </summary>
 public sealed class SimulatedTerminal : ITerminalDriver
 {
@@ -56,7 +54,7 @@ public sealed class SimulatedTerminal : ITerminalDriver
     private readonly bool[] _taken;
     private readonly List<Due> _due = [];
     private readonly List<string> _sent = [];
-    private long _clock;
+    private long? _clock;
     private string _screen;
     private long _revision;
     private int? _exitCode;
@@ -150,15 +148,11 @@ public sealed class SimulatedTerminal : ITerminalDriver
     public async Task<TerminalObservation> WaitAsync(long afterRevision, int timeoutMs, CancellationToken cancellationToken)
     {
         var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);
-        var started = Environment.TickCount64;
-        long from;
-        lock (_gate) from = Now;
         while (true)
         {
             TerminalObservation snapshot;
             lock (_gate)
             {
-                AdvanceTo(from + Math.Clamp(Environment.TickCount64 - started, 0, Math.Max(0, timeoutMs)));
                 Pump();
                 snapshot = Snapshot();
             }
@@ -172,16 +166,12 @@ public sealed class SimulatedTerminal : ITerminalDriver
     public async Task WaitForTextAsync(string needle, int timeoutMs, CancellationToken cancellationToken)
     {
         var deadline = Environment.TickCount64 + Math.Max(0, timeoutMs);
-        var started = Environment.TickCount64;
-        long from;
-        lock (_gate) from = Now;
         while (true)
         {
             string screen;
             int? exit;
             lock (_gate)
             {
-                AdvanceTo(from + Math.Clamp(Environment.TickCount64 - started, 0, Math.Max(0, timeoutMs)));
                 Pump();
                 screen = _screen;
                 exit = _exitCode;
@@ -236,13 +226,13 @@ public sealed class SimulatedTerminal : ITerminalDriver
         }
     }
 
-    /// <summary>Simulated milliseconds: what the waits so far have waited.</summary>
-    private long Now => _clock;
-
-    /// <summary>Moves the clock to a wait's point in time: its start plus what it has waited, capped at its bound.</summary>
-    private void AdvanceTo(long at)
+    private long Now
     {
-        if (at > _clock) _clock = at;
+        get
+        {
+            _clock ??= Environment.TickCount64;
+            return Environment.TickCount64 - _clock.Value;
+        }
     }
 
     private void Pump()

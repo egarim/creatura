@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.Encodings.Web;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -146,17 +146,23 @@ public interface ICostMeter
 }
 
 /// <summary>
-/// A meter from a price per million tokens. The quote bills the prompt at about four characters a token and the whole
-/// reply cap, so it is an upper bound; the charge bills what the provider reported, falling back to the same estimate.
+/// A meter from a price per million tokens. The quote bills the prompt at one token per UTF-8 byte (no byte-level
+/// tokenizer can produce more tokens than bytes) plus a fixed message overhead, and the whole reply cap, so it is a true
+/// upper bound on what the call may cost; the charge bills what the provider reported, falling back to the same estimate.
 /// </summary>
 public sealed class TokenPriceMeter(decimal inputPerMillion, decimal outputPerMillion) : ICostMeter
 {
-    private static long PromptEstimate(PaidCall call) => (call.System.Length + call.Prompt.Length + 3) / 4;
+    /// <summary>Per-message framing a tokenizer adds around the text: counted so the quote never comes in low.</summary>
+    private const int MessageOverhead = 64;
+
+    private static long PromptEstimate(PaidCall call) =>
+        Encoding.UTF8.GetByteCount(call.System) + Encoding.UTF8.GetByteCount(call.Prompt) + MessageOverhead;
 
     public decimal Quote(PaidCall call) => Price(PromptEstimate(call), call.MaxTokens);
 
     public decimal Charge(PaidCall call, PaidReply reply) =>
-        Price(reply.PromptTokens ?? PromptEstimate(call), reply.CompletionTokens ?? Math.Max(call.MaxTokens, (reply.Content.Length + 3) / 4));
+        Price(reply.PromptTokens ?? PromptEstimate(call),
+            reply.CompletionTokens ?? Math.Max(call.MaxTokens, Encoding.UTF8.GetByteCount(reply.Content)));
 
     private decimal Price(long prompt, long completion) => (prompt * inputPerMillion + completion * outputPerMillion) / 1_000_000m;
 }
@@ -258,7 +264,6 @@ public sealed record PaidRunConfig
     {
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     public static PaidRunConfig Parse(string json) => JsonSerializer.Deserialize<PaidRunConfig>(json, Json) ?? new PaidRunConfig();
@@ -440,8 +445,9 @@ public sealed record PaidRunRecord
 /// <summary>
 /// Runs the paid scenario: vision, persona, judge, one call each. Before every call the meter's quote is checked
 /// against the total cap (with <c>runs/total-spend.json</c>) and then the run cap; a call that could pass either is not
-/// made and the run stops with <c>total_cap_exceeded</c> or <c>cost_cap_exceeded</c>. The record, the transcript and the
-/// new total are written under the runs root whatever the status.
+/// made and the run stops with <c>total_cap_exceeded</c> or <c>cost_cap_exceeded</c>. A charge that still comes in over
+/// the quote stops the run too, and the stored total is never written above the total cap. The record, the transcript and
+/// the new total are written under the runs root whatever the status.
 /// </summary>
 public static class PaidRunner
 {
@@ -534,6 +540,15 @@ public static class PaidRunner
                 CompletionTokens = Add(u.CompletionTokens, reply.CompletionTokens),
                 CostUsd = u.CostUsd + cost,
             };
+
+            if (totalBefore + spent > config.TotalCapUsd)
+            {
+                // The charge came in over the quote: the total is held at the cap and nothing more is called.
+                status = PaidRunRecord.TotalCapExceeded;
+                detail = Money($"the {role} call cost {cost}, taking the total past the {config.TotalCapUsd} total cap");
+                break;
+            }
+
             if (role == PaidRoles.Judge && scenario.CheckVerdict(reply.Content) is { } disagreement)
             {
                 // The paid judge is held to the person's record like any judge: a verdict that fails it fails the run.
@@ -551,11 +566,13 @@ public static class PaidRunner
             }
         }
 
+        // A charge over the quote can carry the sum past the total cap; the stored total is never written above it.
+        var totalAfter = Math.Min(totalBefore + spent, config.TotalCapUsd);
         var record = new PaidRunRecord
         {
             RunId = runId, Status = status, Scenario = scenario.Id, ModelProvider = config.IsPaid ? PaidRunConfig.Paid : "stub",
             CostUsd = spent, RunCapUsd = config.RunCapUsd, TotalCapUsd = config.TotalCapUsd,
-            TotalBeforeUsd = totalBefore, TotalAfterUsd = totalBefore + spent, StartedAt = started, FinishedAt = DateTimeOffset.UtcNow,
+            TotalBeforeUsd = totalBefore, TotalAfterUsd = totalAfter, StartedAt = started, FinishedAt = DateTimeOffset.UtcNow,
             Detail = detail, Usage = [.. usage.Values], Transcript = transcript,
         };
         Write(config.RunsRoot, record);
