@@ -154,7 +154,17 @@ Run B only is **removed**. The service is `RunCompare` and the page `CompareScre
 Both selects on the same run: no table, the error `Select two different runs to compare`
 (`data-testid="compare-error"`). One select empty: `Select two runs to compare`. An id the catalog does not list:
 404 with `unknown run: <id>`. Checks: `tests/Creatura.Operator.Tests/CompareTests.cs`, including one that hashes
-(SHA-256) every file of two run folders before and after a compare and finds them unchanged. The sortable table
+(SHA-256) every file of two run folders before and after a compare and finds them unchanged.
+
+One command runs those checks and records the outcome:
+
+```sh
+tests/run-compare-check.sh
+```
+
+It runs the `CompareTests` class and writes `pass` or `fail` to
+`tests/Creatura.Operator.Tests/bin/compare-check-result.txt` (a path may be passed as its one argument; `bin/` is
+git-ignored), exiting non-zero when the tests fail. The sortable table
 over matrix reports, bench results and two-creatures summaries above is still to come.
 
 ### Slice U5: the page
