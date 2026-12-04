@@ -218,6 +218,32 @@ public sealed class ReplaceableServicesTests
     }
 
     [Fact]
+    public async Task ReplaceableServices_TheEfDeltaStoreAndItsFolderAreOwnerOnly()
+    {
+        using var dir = new TempHome();
+        var folder = Path.Combine(dir.Path, "sync-store");
+        var deltas = Path.Combine(folder, "deltas.db");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Creatura:LedgerSync:Provider"] = "EF",
+            ["Creatura:LedgerSync:ConnectionString"] = $"Data Source={deltas}",
+        }).Build();
+        using var provider = new ServiceCollection()
+            .AddCreaturaServices(new CellHome(dir.Path))
+            .AddLedgerSync(configuration)
+            .BuildServiceProvider();
+        var home = provider.GetRequiredService<CellHome>();
+        using var owner = home.EnsureOwner(out _);
+        var (local, remote) = TwoLedgers(dir, home, owner.PublicKey);
+
+        await provider.GetRequiredService<ILedgerSync>().SyncAsync(local, remote, CancellationToken.None);
+
+        Assert.True(File.Exists(deltas), "the EF delta store was not created");
+        Assert.True(OwnerOnly.IsOwnerOnly(deltas), "the EF delta store is readable by others");
+        Assert.True(OwnerOnly.IsOwnerOnly(folder), "the EF delta store's folder is readable by others");
+    }
+
+    [Fact]
     public void ReplaceableServices_AnUnknownSyncProviderIsRefused()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Creatura:LedgerSync:Provider"] = "carrier-pigeon" }).Build();

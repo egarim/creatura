@@ -135,6 +135,23 @@ public sealed class EfLedgerSync(Func<string, ILedgerStore> openLedger, Func<IRe
     {
         // No pooling: a pooled connection keeps the file open after the sync, and a caller may move or delete it.
         var builder = new SqliteConnectionStringBuilder(connectionString ?? DefaultConnectionString(remoteLedger)) { Pooling = false };
+        // The delta store holds ledger entries and operations: create it, and its folder, owner-only before SQLite
+        // does, so its own files (the WAL and shared memory) inherit the mode. In-memory databases have nothing to guard.
+        var dataSource = builder.DataSource;
+        if (!string.IsNullOrEmpty(dataSource)
+            && !string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase)
+            && !dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            var path = Path.GetFullPath(dataSource);
+            try
+            {
+                if (!File.Exists(path)) OwnerOnly.WriteNew(path, []);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another process created it first.
+            }
+        }
         var options = new DbContextOptionsBuilder<LedgerDeltaDbContext>().UseSqlite(builder.ToString()).Options;
         var context = new LedgerDeltaDbContext(options);
         context.Database.EnsureCreated();
