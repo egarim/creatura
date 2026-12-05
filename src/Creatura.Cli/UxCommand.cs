@@ -87,6 +87,15 @@ public static class UxCommand
     public static async Task<int> Run(string[] args, TextWriter output, TextWriter error)
     {
         var verb = args.Length > 1 ? args[1] : null;
+        var guidance = verb is null or "run" or "matrix" && !args.Contains("--help") && !args.Contains("-h")
+            ? GuidanceMessage(AssemblyLocation(), DriverSearchPath())
+            : null;
+        if (guidance is not null)
+        {
+            error.WriteLine(guidance);
+            return verb is null ? 2 : 3;
+        }
+
         if (verb is null or "--help" or "-h" || args.Contains("--help") || args.Contains("-h"))
         {
             (verb is null ? error : output).WriteLine(Usage);
@@ -516,6 +525,45 @@ public static class UxCommand
         }
     }
 
+    /// <summary>
+    /// True when this creatura is the release's single file: its assemblies come from inside the file, so their
+    /// location is empty (docs/ux-single-file.md).
+    /// </summary>
+    public static bool IsSingleFile(string? assemblyLocation) => string.IsNullOrEmpty(assemblyLocation);
+
+    /// <summary>
+    /// True when <c>creatura ux</c> cannot start a browser because no Playwright driver ships beside the single file:
+    /// a single file, and no <c>.playwright</c> folder in <paramref name="driverSearchPath"/> (the executable's folder,
+    /// or <c>PLAYWRIGHT_DRIVER_SEARCH_PATH</c>). The .NET tool and <c>dotnet run</c> are not single files.
+    /// </summary>
+    public static bool DriverMissing(string? assemblyLocation, string driverSearchPath) =>
+        IsSingleFile(assemblyLocation) && !Directory.Exists(Path.Combine(driverSearchPath, ".playwright"));
+
+    /// <summary>
+    /// The fallback to print for <c>creatura ux</c>, or <c>null</c> when nothing should be printed: the driver is
+    /// available (a real assembly location, or a <c>.playwright</c> folder beside the single file).
+    /// </summary>
+    public static string? GuidanceMessage(string? assemblyLocation, string driverSearchPath) =>
+        DriverMissing(assemblyLocation, driverSearchPath) ? FallbackMessage() : null;
+
+    /// <summary>What a single-file creatura prints for <c>creatura ux</c>: the missing driver and the two ways that work.</summary>
+    public static string FallbackMessage() => """
+        creatura ux needs Playwright's driver, and this single-file creatura does not ship it: no Playwright driver (.playwright) beside the executable.
+        run it from inside the project folder, with its tool setup in place:
+          dotnet tool run creatura ux
+        or from a clone of the repository:
+          dotnet run --project src/Creatura.Cli -- ux
+        (docs/ux-single-file.md)
+        """;
+
+    // Empty in a single file, which is what IsSingleFile looks for.
+#pragma warning disable IL3000
+    private static string AssemblyLocation() => typeof(WebBrowser).Assembly.Location;
+#pragma warning restore IL3000
+
+    private static string DriverSearchPath() =>
+        Environment.GetEnvironmentVariable("PLAYWRIGHT_DRIVER_SEARCH_PATH") is { Length: > 0 } path ? path : AppContext.BaseDirectory;
+
     private static async Task<WebBrowser?> Launch(Dictionary<string, string> options, HashSet<string> flags, TextWriter error)
     {
         try
@@ -525,9 +573,11 @@ public static class UxCommand
         catch (Exception e) when (WebBrowser.IsBrowserFailure(e))
         {
             error.WriteLine($"no browser could be started: {e.Message.Split('\n')[0]}");
-            error.WriteLine(e.Message.Contains("Driver not found", StringComparison.Ordinal)
-                ? "this creatura is a single file, which cannot carry Playwright's driver: run creatura ux from the .NET tool (dotnet tool install -g Creatura.Cli) or with dotnet run --project src/Creatura.Cli"
-                : "install Chromium for Playwright (pwsh playwright.ps1 install chromium, beside Creatura.Worlds.Web.dll), or pass --browser <path to chromium>");
+            error.WriteLine(!e.Message.Contains("Driver not found", StringComparison.Ordinal)
+                ? "install Chromium for Playwright (pwsh playwright.ps1 install chromium, beside Creatura.Worlds.Web.dll), or pass --browser <path to chromium>"
+                : IsSingleFile(AssemblyLocation())
+                    ? FallbackMessage().TrimEnd()
+                    : "Playwright's driver (.playwright) is missing beside Creatura.Worlds.Web.dll: rebuild or reinstall creatura so it is restored, or set PLAYWRIGHT_DRIVER_SEARCH_PATH to a folder that has it");
             return null;
         }
     }

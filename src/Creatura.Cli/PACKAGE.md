@@ -23,7 +23,7 @@ creatura cell --help                            # every command
 
 Every `cell` command takes `--home <dir>` (default `~/.creatura`, or `$CREATURA_HOME`) and `--store json|sqlite`. Private keys and the ledger are written owner-only.
 
-Self-contained builds that need no .NET are attached to each [GitHub release](https://github.com/egarim/creatura/releases).
+Self-contained builds that need no .NET are attached to each [GitHub release](https://github.com/egarim/creatura/releases). They do not bundle the Playwright driver, so `creatura ux` does not run from the single file. Run it from the project's own tool setup instead — `dotnet tool run creatura ux` — or with `dotnet run --project src/Creatura.Cli -- ux` ([docs/ux-single-file.md](https://github.com/egarim/creatura/blob/main/docs/ux-single-file.md)).
 
 More: the [README](https://github.com/egarim/creatura#cells), "Cells".
 
