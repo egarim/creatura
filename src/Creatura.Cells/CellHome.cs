@@ -88,7 +88,7 @@ public sealed class CellHome
         {
             OwnerOnly.CreateDirectory(Root);
             OwnerOnly.CreateDirectory(RecordsDirectory);
-            return new JsonRecordStore(RecordsDirectory);
+            return RecordStores.InDirectory(RecordsDirectory);
         }
     }
 

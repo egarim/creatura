@@ -16,6 +16,8 @@ agent tools around it, as hosts and as cells.
   the learned judge, each pre-registered before it was built.
 - [Identity, vessel and the cell network](design-cells.md): cells, the signed work ledger and the hub.
 - [Sharing files between cells](design-shared-files.md).
+- [Replaceable services](replaceable-services.md): each outside-facing service behind a contract, its default
+  provider, and how to register your own.
 - [Handing work from one session to the next](design-handoff.md): a hand-off with notes, a claim that continues it,
   shown to the person at the next session's start; Codex sessions as cells through its hooks or its notify command
   (H1 and H2 built).

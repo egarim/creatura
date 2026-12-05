@@ -342,6 +342,79 @@ public interface ILedgerStore
     MergeResult LoadInto(WorkLedger ledger);
 
     void Save(WorkLedger ledger);
+
+    /// <summary>
+    /// Stores one entry beside what the store holds: loads into a ledger that trusts <paramref name="trustedOwners"/>,
+    /// merges the entry (every check of <see cref="WorkLedger.Merge(IEnumerable{SignedEntry})"/>) and saves. Name every
+    /// owner whose entries the store holds: a store that writes its file whole keeps only what the ledger admitted.
+    /// Throws when the ledger refuses the entry.
+    /// </summary>
+    void Append(SignedEntry entry, params IEnumerable<string> trustedOwners)
+    {
+        var ledger = new WorkLedger(trustedOwners);
+        LoadInto(ledger);
+        var merged = ledger.Merge([entry]);
+        if (merged.Rejected.Count > 0) throw new InvalidOperationException($"{entry.Id} cannot be stored here: {merged.Rejected[0].Reason}");
+        Save(ledger);
+    }
+
+    /// <summary>The stored entry for (cell, sequence) as a ledger that trusts <paramref name="trustedOwners"/> admits it, or null.</summary>
+    SignedEntry? Read(string cell, long sequence, params IEnumerable<string> trustedOwners)
+    {
+        var ledger = new WorkLedger(trustedOwners);
+        LoadInto(ledger);
+        return ledger.Get(cell, sequence);
+    }
+}
+
+/// <summary>
+/// A ledger store in memory: what a ledger admitted, kept until the process ends, with no file. For a test, a
+/// short-lived tool, or a host that keeps its ledger elsewhere: register it for <see cref="ILedgerStore"/> in place of
+/// the default (docs/replaceable-services.md). It reaches nothing outside the process, so it is not marked as an
+/// outside-facing provider and anyone may construct it.
+/// </summary>
+public sealed class InMemoryLedgerStore : ILedgerStore
+{
+    private readonly Lock _gate = new();
+    private readonly List<SignedEntry> _entries = [];
+
+    public string Path => "memory://ledger";
+
+    /// <summary>The entries held, in (cell, sequence) order.</summary>
+    public IReadOnlyList<SignedEntry> Entries
+    {
+        get
+        {
+            lock (_gate) return [.. _entries];
+        }
+    }
+
+    /// <summary>Merges what is held, with every check of <see cref="WorkLedger.Merge(IEnumerable{SignedEntry})"/>.</summary>
+    public MergeResult LoadInto(WorkLedger ledger)
+    {
+        List<SignedEntry> held;
+        lock (_gate) held = [.. _entries];
+        return ledger.Merge(held);
+    }
+
+    public void Save(WorkLedger ledger)
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _entries.AddRange(ledger.Entries);
+        }
+    }
+}
+
+/// <summary>
+/// The providers of <see cref="ILedgerStore"/> this assembly defines, handed out as the contract: an assembly other
+/// than this one never constructs <see cref="JsonLedgerStore"/> itself (docs/replaceable-services.md).
+/// </summary>
+public static class LedgerFiles
+{
+    /// <summary>The JSON ledger file at <paramref name="path"/>.</summary>
+    public static ILedgerStore Json(string path) => new JsonLedgerStore(path);
 }
 
 /// <summary>
@@ -349,6 +422,7 @@ public interface ILedgerStore
 /// line, written whole through a rename. Loading merges into a ledger, so a file edited by hand is checked like any
 /// other arrival.
 /// </summary>
+[CreaturaService(typeof(ILedgerStore))]
 public sealed class JsonLedgerStore(string path) : ILedgerStore
 {
     public const int Schema = 1;

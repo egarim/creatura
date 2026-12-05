@@ -182,7 +182,7 @@ public static class UxCommand
         {
             if (mode is not ("carry" or "read")) return Fail(error, "--memory takes carry or read");
             if (!options.TryGetValue("--records", out var records)) return Fail(error, "--memory needs --records <dir>, where the personas' records are kept");
-            memory = new UxMemory(new JsonRecordStore(records), mode == "carry" ? UxMemoryMode.Carry : UxMemoryMode.Read);
+            memory = new UxMemory(RecordStores.InDirectory(records), mode == "carry" ? UxMemoryMode.Carry : UxMemoryMode.Read);
         }
         else if (options.ContainsKey("--records")) return Fail(error, "--records needs --memory carry or --memory read");
 

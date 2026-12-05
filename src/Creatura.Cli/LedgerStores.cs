@@ -12,7 +12,7 @@ internal static class LedgerStores
     public static Func<CellHome, ILedgerStore>? Factory(string? name) => name switch
     {
         null or "json" => null,
-        "sqlite" => SqliteLedgerStore.For,
+        "sqlite" => home => CreaturaServices.Resolve<ILedgerStore>(home),
         _ => throw new ArgumentException($"--store is json or sqlite, not {name}"),
     };
 

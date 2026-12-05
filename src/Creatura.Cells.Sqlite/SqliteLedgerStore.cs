@@ -20,6 +20,7 @@ namespace Creatura.Cells.Sqlite;
 /// sequence.
 /// </para>
 /// </summary>
+[CreaturaService(typeof(ILedgerStore))]
 public sealed class SqliteLedgerStore : ILedgerStore
 {
     public const int Schema = 1;

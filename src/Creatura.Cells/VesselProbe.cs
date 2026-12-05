@@ -123,6 +123,7 @@ public sealed class VesselProbe
 /// read is best effort: a fact it cannot get is null. Command output is parsed in memory and never put in an
 /// exception or a log.
 /// </summary>
+[CreaturaService(typeof(IVesselSource))]
 public sealed class PlatformVesselSource : IVesselSource
 {
     public string? RawIdentifier()
