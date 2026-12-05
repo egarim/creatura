@@ -322,6 +322,14 @@ public static class ActivityStream
                 activity["creatura:reputation"] = new JsonObject { ["mu"] = reputation.Mu, ["sigma"] = reputation.Sigma, ["games"] = reputation.Games, ["job"] = reputation.Job, ["shipped"] = reputation.Shipped, ["falseClaims"] = reputation.FalseClaims, ["contractKept"] = reputation.ContractKept };
                 break;
 
+            case EntryKind.TeamRun:
+                var run = e.Body<TeamRunPayload>();
+                activity["type"] = "creatura:TeamRun";
+                activity["actor"] = OwnerId(run.Claim.OwnerFingerprint);
+                activity["summary"] = $"{run.Agent} ran task {run.TaskId} ({run.RunId}): {run.Status}{(run.StopReason is { } reason ? $", stopped on {reason}" : "")}{(run.Violation is { } broke ? $", broke {broke.Rule}" : "")}";
+                activity["creatura:teamRun"] = new JsonObject { ["taskId"] = run.TaskId, ["runId"] = run.RunId, ["agent"] = run.Agent, ["baselineHash"] = run.BaselineHash, ["status"] = run.Status };
+                break;
+
             default:
                 activity["type"] = "Activity";
                 activity["summary"] = $"{who}: {e.Kind}";
