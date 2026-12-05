@@ -105,6 +105,29 @@ public sealed class WebConsole : IAsyncDisposable
             var entry = _runs.Find(id);
             return entry is null ? Results.NotFound() : Results.Content(RunJson.Of(RunCatalog.Open(entry)).ToJsonString(), "application/json");
         });
+        _app.MapGet("/compare", (HttpContext context) =>
+        {
+            // Read-only: the two runs are read through the catalog, by id, and nothing is written. The page's one form
+            // (the Compare button) asks this route again with the two runs picked.
+            var a = context.Request.Query["a"].ToString();
+            var b = context.Request.Query["b"].ToString();
+            var runs = _runs.List();
+            var entryA = runs.FirstOrDefault(r => r.Id == a);
+            var entryB = runs.FirstOrDefault(r => r.Id == b);
+            string? error = null;
+            var status = StatusCodes.Status200OK;
+            if (a.Length == 0 && b.Length == 0)
+            {
+                // Nothing picked yet: the selects and the button only.
+            }
+            else if (a.Length == 0 || b.Length == 0) error = CompareScreen.MissingRun;
+            else if (a == b) error = CompareScreen.SameRun;
+            else if (entryA is null || entryB is null) (error, status) = ("unknown run: " + (entryA is null ? a : b), StatusCodes.Status404NotFound);
+
+            var result = error is null && entryA is not null && entryB is not null ? RunCompare.Compare(entryA, entryB) : null;
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+            return Results.Content(CompareScreen.Page(runs, a, b, result, error), "text/html; charset=utf-8", statusCode: status);
+        });
         _app.MapGet("/api/cell/{cell}", (string cell) =>
         {
             var row = Fleet().Rows.FirstOrDefault(r => r.Cell == cell);

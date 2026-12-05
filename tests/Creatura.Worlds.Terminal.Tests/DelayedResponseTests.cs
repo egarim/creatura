@@ -8,11 +8,15 @@ namespace Creatura.Worlds.Terminal.Tests;
 /// </summary>
 public class DelayedResponseTests
 {
+    // The reply is due long after this test has finished, so no assert can race the machine clock: the delayed step is
+    // never pumped during the test. The wait still ends on its own 150 ms bound, not on the reply.
+    private const int ReplyBeyondTheTestMs = 30_000;
+
     [Fact]
     public async Task AWaitThatExceedsItsBoundFailsAndSaysWhatItWaitedFor()
     {
         var terminal = new SimulatedTerminal(
-            [SimulatedStep.Line("go", "RESULT:done\n", delayMs: 800)],
+            [SimulatedStep.Line("go", "RESULT:done\n", delayMs: ReplyBeyondTheTestMs)],
             screen: "READY\n");
         await using var world = await TestWorlds.OpenAsync(
             terminal,
