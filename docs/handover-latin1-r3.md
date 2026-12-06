@@ -5,14 +5,16 @@ Built by hand on branch `feat/latin1-r3`. **Nothing was run on a paid model.** T
 ## What r3 is
 
 Latin 1 r2 with one change: `ask of <a|b>: <request>`. The request is one free-text field: one line, at most 200
-characters, plain text (no markup), no instructions to the system, kept verbatim, counted in the message's size. Every
+characters counted in code points, NFC-normalized, plain text (no markup, no invisible format characters), kept
+verbatim, counted in the message's size. A short filter refuses obvious instructions to the system; it is a hint, not
+a security boundary. Every
 other field stays typed, `encode()` stays deterministic, and `check goal` still blocks a false done. Why and what
 stays: `docs/design-agent-language.md`, "Revision 3".
 
 | file | what |
 |---|---|
 | `experiments/two-creatures/lang/v3.mjs` | `latin1/r3`; `request()` holds the rules (`ASK_LIMIT`, `MARKUP`, `TO_SYSTEM`) |
-| `experiments/two-creatures/lang/v3.test.mjs` | r2's tests moved to the new ask, plus 7 r3 tests |
+| `experiments/two-creatures/lang/v3.test.mjs` | r2's tests moved to the new ask, plus 8 r3 tests |
 | board, runner, `model.mjs`, `speak`, `fake.mjs`, `goal.md`, README | switched from v2 to v3, the way v2 replaced v1 |
 | `experiments/two-creatures/paid-run.sh` | preflight, the paid run, and cleanup without sudo |
 
@@ -20,7 +22,7 @@ Tests (the repo's command for the language):
 
 ```bash
 node --test experiments/two-creatures/lang/v0.test.mjs experiments/two-creatures/lang/v1.test.mjs \
-  experiments/two-creatures/lang/v2.test.mjs experiments/two-creatures/lang/v3.test.mjs     # 53 of 53
+  experiments/two-creatures/lang/v2.test.mjs experiments/two-creatures/lang/v3.test.mjs     # 54 of 54
 ```
 
 Not done here: the fake runs (`FF-MT typed,typed` and others) need Docker and the images built. They are free, and
@@ -50,9 +52,11 @@ line and never in the record.
 
 **State and cleanup.** Each run writes `experiments/two-creatures/state/<run>/`: the run's git keys, the experiment
 owner's throwaway home, and the creatures' setup. The runner deletes it at the end. On a Linux Docker host, files a
-container wrote there as root used to stop that, hence the old `sudo rm state/<run>`. `paid-run.sh clean [run-id]`
-removes them through a container instead, with no sudo. It also removes leftover `tc-*` containers and the
-`tc-sandbox` network. The record stays in `experiments/two-creatures/results/<run>/` (git-ignored; copy it into
+container wrote there as root used to stop that, hence the old `sudo rm state/<run>`. `paid-run.sh clean <run-id>`
+removes that run's directory through a container instead, with no sudo. `run --go` cleans only what it made: the state
+directories that appeared during it and its own `tc-*` machines. It refuses to start if `tc-*` containers already exist,
+because the runner would remove them. It exits non-zero when the run fails. `clean --all` removes every leftover
+directory, the `tc-*` containers and the `tc-sandbox` network; use it only when nothing else is running. The record stays in `experiments/two-creatures/results/<run>/` (git-ignored; copy it into
 `records/` to keep it).
 
 ## The steps

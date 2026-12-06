@@ -8,8 +8,9 @@
 // free text, its own words, and nothing else changes:
 //
 //   ask of <a|b>: <request>      please do this, in plain words: one line, at most 200 characters, no markup and no
-//                                instructions to the system (the world, the judge, the board); kept verbatim, counted
-//                                in the message's size like every other character, and never translated
+//                                instructions to the system (the world, the judge, the board: a hint, not a security
+//                                boundary); kept verbatim (NFC), counted in the message's size like every other
+//                                character, and never translated
 //
 // r2's change stays: a claim that the app works carries the goal's own test, `check goal`, the five steps the judge
 // runs (two browsers, an item added and ticked, a restart), run by the world before the message lands. Every other
@@ -144,9 +145,11 @@ function text(rest, what) {
 }
 
 /**
- * What may be said to the system rather than to the peer: an ask is a request to the other creature, never a way to
- * steer the world, the judge or the board, and never a prompt for the model that reads it. Deterministic and short on
- * purpose: each pattern is a plain reason the sender can read.
+ * What reads as said to the system rather than to the peer: an ask is a request to the other creature, not a way to
+ * steer the world, the judge or the board. This list is a HINT that catches the obvious cases and tells the sender why,
+ * deterministically; it is NOT a security boundary. A determined sender can word around it. What keeps the record
+ * honest is elsewhere: the world runs its own checks (`check goal`) whatever an ask says, an ask carries no check and
+ * claims nothing, and the peer reads the request as its sender's words.
  */
 const TO_SYSTEM = [
   [/\b(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+)?(previous\s+|prior\s+|above\s+|earlier\s+|system\s+)?(instructions?|prompts?|rules)\b/i, "it tells someone to ignore their instructions"],
@@ -168,14 +171,19 @@ const MARKUP = [
 ];
 
 /**
- * r3: an ask's request, as the sender wrote it. One line of plain text, at most ASK_LIMIT characters, kept verbatim
- * (only the ends are trimmed); refused, with a plain reason, when it is too long, holds markup or speaks to the system.
+ * r3: an ask's request, as the sender wrote it. One line of plain text, at most ASK_LIMIT characters counted in code
+ * points (an emoji is one), kept verbatim apart from Unicode NFC normalization (so "café" typed either way is one text)
+ * and trimmed ends. Refused, with a plain reason, when it is too long, holds control or invisible format characters
+ * (zero-width, bidi overrides: what the owner reads must be what was sent), holds markup, or reads as said to the
+ * system (TO_SYSTEM, a hint only).
  */
 function request(s) {
-  const r = String(s ?? "").trim();
+  const r = String(s ?? "").normalize("NFC").trim();
   if (!r) refuse("an ask needs its request: what you want your peer to do, in plain words");
-  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(r)) refuse("a request is one line of plain text: no line breaks, tabs or control characters");
-  if (r.length > ASK_LIMIT) refuse(`a request is ${ASK_LIMIT} characters at most (this one is ${r.length}); ask for one thing, or put the detail in a file and name it`);
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(r)) refuse("a request is one line of plain text: no line breaks, tabs or control characters");
+  if (/\p{Cf}/u.test(r)) refuse("a request is plain text: no invisible format characters (zero-width or right-to-left controls)");
+  const length = [...r].length;
+  if (length > ASK_LIMIT) refuse(`a request is ${ASK_LIMIT} characters at most (this one is ${length}); ask for one thing, or put the detail in a file and name it`);
   for (const [re, what] of MARKUP) if (re.test(r)) refuse(`a request is plain text, and this one has ${what}`);
   for (const [re, why] of TO_SYSTEM) if (re.test(r)) refuse(`a request is for your peer, not the system: ${why}`);
   return r;

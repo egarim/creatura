@@ -221,12 +221,17 @@ r3: ask of <a|b>: <request>
 ```
 
 - **The request is one field of free text,** the sender's own words, read to the end of the line.
-- **Bounded:** one line, at most 200 characters (`ASK_LIMIT`).
+- **Bounded:** one line, at most 200 characters (`ASK_LIMIT`), counted in code points, so an emoji is one.
+- **One spelling:** normalized to Unicode NFC, so "café" typed either way is the same message. Control characters and
+  invisible format characters (zero-width, right-to-left overrides) are refused, so what the owner reads is what was
+  sent.
 - **Plain text:** no markup (angle brackets, backticks, braces, markdown links, emphasis or headings).
-- **No instructions to the system.** A request is for the peer. One addressed to the world, the judge or the board, one
-  that says to ignore instructions, one with a role marker like `system:`, or one asking for a claim to count as done
-  is refused. The patterns are a short fixed list, and each refusal says which rule it broke in plain words.
-- **Kept verbatim,** only its ends trimmed (names are squashed, a request is not), and never translated. The owner
+- **No instructions to the system, as a hint.** A request is for the peer. One addressed to the world, the judge or the
+  board, one that says to ignore instructions, one with a role marker like `system:`, or one asking for a claim to count
+  as done is refused. Each refusal says which rule it broke in plain words. This short fixed list catches the obvious
+  cases. It is **not a security boundary**: a determined sender can word around it. The record stays honest because the
+  world runs its own checks whatever an ask says, and an ask carries no check and claims nothing.
+- **Kept verbatim,** apart from NFC and its trimmed ends (names are squashed, a request is not), and never translated. The owner
   reads it in quotes, marked as the sender's own words.
 - **Counted:** its characters are part of the message's size like every other (`talk.characters`); the summary also
   gives `typed.asks` and `typed.askCharacters`.

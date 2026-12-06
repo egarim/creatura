@@ -312,3 +312,26 @@ test("r3: the digest cuts a long request to a glance; the decoded log keeps it w
   assert.ok(line.endsWith("…") && line.length < 100, line);
   assert.ok(decode(landed[0].message, "b", "en").includes(request));
 });
+
+test("r3 review: a request is NFC-normalized, invisible format characters are refused, length counts code points", () => {
+  const composed = "restart the caf\u00e9 list", decomposed = "restart the cafe\u0301 list";
+  assert.notEqual(composed, decomposed);
+  const a = encode({ type: "ask", who: "b", request: composed }), b = encode({ type: "ask", who: "b", request: decomposed });
+  assert.equal(a.text, b.text, "café typed two ways is one message");
+  assert.deepEqual(parse(`ask of b: ${decomposed}`), a.message, "the grammar normalizes too");
+  for (const [request, why] of [
+    ["restart\u200Bnow", /no invisible format characters/],          // zero-width space
+    ["restart \u202Eworg\u202C now", /no invisible format characters/], // right-to-left override
+    ["restart\uFEFF now", /no invisible format characters/],          // zero-width no-break space
+    ["restart\u0085now", /one line of plain text/],                    // next line (C1 control)
+  ]) {
+    const e = encode.safe({ type: "ask", who: "b", request });
+    assert.equal(e.ok, false, JSON.stringify(request));
+    assert.match(e.error, why, JSON.stringify(request));
+    assert.equal(parse.safe(`ask of b: ${request}`).ok, false, JSON.stringify(request));
+  }
+  const cart = "\u{1F6D2}";
+  assert.equal(cart.length, 2, "two UTF-16 units");
+  assert.equal(encode({ type: "ask", who: "b", request: cart.repeat(ASK_LIMIT) }).message.request, cart.repeat(ASK_LIMIT), "an emoji counts as 1");
+  assert.match(encode.safe({ type: "ask", who: "b", request: cart.repeat(ASK_LIMIT + 1) }).error, new RegExp(`this one is ${ASK_LIMIT + 1}\\)`));
+});
