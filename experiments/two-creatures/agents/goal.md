@@ -5,7 +5,7 @@ of slice X0 don't read it. Changing these words after the pilot changes the expe
 experiment log. Changed once, 2026-11-02 (log #85): the sentence on `GET /api/items`, so the judge can read the
 app's data (docs/design-web-worlds.md, "The two-creatures judge as a web world"); the runs before it (log #71 to
 #77) are a baseline of their own. Added to, 2026-11-04 (issue #47): the channel text for typed messages (MT); the
-words of the other arms did not change. Rewritten the same day for Latin 1 r1 and its `message` tool, and for r2 (the goal check);
+words of the other arms did not change. Rewritten the same day for Latin 1 r1 and its `message` tool, and for r2 (the goal check); on 2026-12-06 the `ask` line for r3 (the request as free text);
 log #96 ran on v0 and the text it had is in that commit (850846e).
 
 ---
@@ -104,7 +104,8 @@ typed messages (MT):
 >     done       task, checks                  you finished your own work, with the proof
 >     verified   task, who, checks             you checked your peer's work, with what you checked
 >     need       thing, who [checks]           something you need from your peer
->     ask        action, who [because]         please do this, e.g. action "restart", because "to test durability"
+>     ask        who, request                  please do this, in your own words: request "restart your app to test
+>                                              durability" (one line, at most 200 characters, plain text, no markup)
 >     block      task, on                      you cannot go on until `on`
 >     change     field, old, new               a field of a plan or contract changes
 >     note       text                          anything else, 120 characters at most: use it only when no type fits
