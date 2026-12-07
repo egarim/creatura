@@ -116,7 +116,7 @@ public sealed class TeamControlApiTests : IDisposable
             new(context.Task, "deepseek", PathOf("ws-d")),
         ]).Records;
 
-        var folder = new LedgerFolder(PathOf("ledger-folder"));
+        var folder = new RunRecordFolder(PathOf("ledger-folder"));
         var trust = new OwnerTrust(context.Owner.PublicKey);
         var fed = new VivariumLedgerFeed(folder, trust).Feed(records);
 

@@ -209,7 +209,7 @@ public sealed class TeamRun(TeamControl control, CellHome home, LocalCell cell, 
 }
 
 /// <summary>A folder of signed run records delivered to Vivarium, one <c>&lt;run-id&gt;.json</c> per run.</summary>
-public sealed class LedgerFolder(string path)
+public sealed class RunRecordFolder(string path)
 {
     public string Path { get; } = System.IO.Path.GetFullPath(path);
 
@@ -266,7 +266,7 @@ public sealed record FeedResult(IReadOnlyList<RunRecord> Accepted, IReadOnlyList
 /// <see cref="OwnerTrust"/> keys and stored in a <see cref="LedgerFolder"/>. A record whose signature does not verify,
 /// or whose owner is not trusted, is refused and not stored.
 /// </summary>
-public sealed class VivariumLedgerFeed(LedgerFolder folder, OwnerTrust trust)
+public sealed class VivariumLedgerFeed(RunRecordFolder folder, OwnerTrust trust)
 {
     public FeedResult Feed(IEnumerable<RunRecord> records)
     {
