@@ -17,7 +17,6 @@ public sealed record GraphJournalEntry(string Kind, DateTimeOffset At)
     public const string Outcome = "outcome";
     public const string Supersede = "supersede";
     public const string Delete = "delete";
-    public const string Import = "import";
 
     /// <summary>A contribution recorded, or reviewed, on its own.</summary>
     public const string Contribute = "contribution";
@@ -42,7 +41,6 @@ public sealed record GraphJournalEntry(string Kind, DateTimeOffset At)
 
     public string? Reason { get; init; }
 
-    public GraphSnapshot? Snapshot { get; init; }
 }
 
 /// <summary>
@@ -51,6 +49,11 @@ public sealed record GraphJournalEntry(string Kind, DateTimeOffset At)
 /// graph's contract is still <see cref="IGraphStore"/> and no engine has been chosen (issue #109); a journal keeps
 /// exactly the writes the policy admitted, in the order it admitted them, and replaying them through the same store
 /// rebuilds the same graph. A refused write is not journaled, so a replay never has to decide a second time.
+/// <para>
+/// Knowledge comes in only with a contribution, made by the caller who is its contributor: a plain <c>Put</c> and
+/// <see cref="Import"/> are refused, because they would keep knowledge nobody consented to, and a caller who could name
+/// somebody else as the contributor could both claim consent that was never given and approve their own knowledge.
+/// </para>
 /// <para>
 /// Replay reads the file and never writes it — apart from cutting off a torn last line, which is what a crash in the
 /// middle of an append leaves — so opening one journal any number of times gives the same graph and the same
@@ -108,24 +111,19 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     public GraphSnapshot Export(GraphCaller caller, GraphQuery? query = null) => _graph.Export(caller, query);
 
-    public GraphImport Import(GraphCaller caller, GraphSnapshot snapshot, DateTimeOffset? at = null)
-    {
-        var stamp = at ?? DateTimeOffset.UtcNow;
-        // The snapshot is cleaned before anything is written, so the journal never holds what the store would have
-        // redacted.
-        var clean = snapshot with
-        {
-            Nodes = [.. snapshot.Nodes.Select(InMemoryGraphStore.Clean)],
-            Edges = [.. snapshot.Edges.Select(InMemoryGraphStore.Clean)],
-        };
-        lock (_write)
-        {
-            var result = _graph.Import(caller, clean, stamp);
-            if (result.Taken > 0)
-                Append(new GraphJournalEntry(GraphJournalEntry.Import, stamp) { Caller = caller, Snapshot = clean });
-            return result;
-        }
-    }
+    /// <summary>
+    /// Refuses the whole snapshot and writes nothing. A snapshot carries knowledge without the contributions behind it,
+    /// so there is nobody's consent to keep it on; it comes into a durable store one contributed write at a time.
+    /// </summary>
+    public GraphImport Import(GraphCaller caller, GraphSnapshot snapshot, DateTimeOffset? at = null) =>
+        new(0, 0,
+        [
+            .. snapshot.Nodes.Select(n => GraphMutation.Refuse(GraphRedaction.SafeId(n.Id), Uncontributed)),
+            .. snapshot.Edges.Select(e => GraphMutation.Refuse(GraphRedaction.SafeId(e.Id), Uncontributed)),
+        ]);
+
+    /// <summary>Why a write that brings knowledge without a contribution is refused.</summary>
+    public const string Uncontributed = "a durable graph keeps knowledge only with a contribution: who gave it, from what, with consent and a permitted use";
 
     public void Dispose()
     {
@@ -152,27 +150,25 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     private GraphMutation PutNodeClean(GraphCaller caller, GraphNode node, Contribution? contribution, DateTimeOffset at)
     {
-        var given = contribution is null
-            ? null
-            : Admit(contribution, node.Id, _graph.MayContributeTo(caller, node.Id, node.Warrant.Scope, edge: false), at);
-        if (given is { Refusal: { } refused }) return refused;
+        if (contribution is null) return GraphMutation.Refuse(GraphRedaction.SafeId(node.Id), Uncontributed);
+        var given = Admit(caller, contribution, node.Id, _graph.MayContributeTo(caller, node.Id, node.Warrant.Scope, edge: false), at);
+        if (given.Refusal is { } refused) return refused;
         var mutation = _graph.PutNodeAs(caller, node, at);
         if (!mutation.Applied) return mutation;
-        Keep(given?.Contribution);
-        Append(new GraphJournalEntry(GraphJournalEntry.PutNode, at) { Caller = caller, Node = node, Contribution = given?.Contribution });
+        Keep(given.Contribution);
+        Append(new GraphJournalEntry(GraphJournalEntry.PutNode, at) { Caller = caller, Node = node, Contribution = given.Contribution });
         return mutation;
     }
 
     private GraphMutation PutEdgeClean(GraphCaller caller, GraphEdge edge, Contribution? contribution, DateTimeOffset at)
     {
-        var given = contribution is null
-            ? null
-            : Admit(contribution, edge.Id, _graph.MayContributeTo(caller, edge.Id, edge.Warrant.Scope, edge: true), at);
-        if (given is { Refusal: { } refused }) return refused;
+        if (contribution is null) return GraphMutation.Refuse(GraphRedaction.SafeId(edge.Id), Uncontributed);
+        var given = Admit(caller, contribution, edge.Id, _graph.MayContributeTo(caller, edge.Id, edge.Warrant.Scope, edge: true), at);
+        if (given.Refusal is { } refused) return refused;
         var mutation = _graph.PutEdgeAs(caller, edge, at);
         if (!mutation.Applied) return mutation;
-        Keep(given?.Contribution);
-        Append(new GraphJournalEntry(GraphJournalEntry.PutEdge, at) { Caller = caller, Edge = edge, Contribution = given?.Contribution });
+        Keep(given.Contribution);
+        Append(new GraphJournalEntry(GraphJournalEntry.PutEdge, at) { Caller = caller, Edge = edge, Contribution = given.Contribution });
         return mutation;
     }
 
@@ -228,7 +224,7 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
     {
         lock (_write)
         {
-            var given = Admit(contribution, contribution.Knowledge, Revisable(caller, contribution.Knowledge), at);
+            var given = Admit(caller, contribution, contribution.Knowledge, Revisable(caller, contribution.Knowledge), at);
             if (given.Refusal is { } refused) return refused;
             Keep(given.Contribution);
             Append(new GraphJournalEntry(GraphJournalEntry.Contribute, at) { Caller = caller, Contribution = given.Contribution });
@@ -298,17 +294,19 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     /// <summary>
     /// The contribution as it will be kept, or why it will not be: new contributions start pending whatever they say.
-    /// What the caller sent is checked first; then whether the caller may keep a contribution to this knowledge at all
+    /// What the caller sent is checked first, including that the caller is the contributor; then whether the caller may keep a contribution to this knowledge at all
     /// (<paramref name="allowed"/>), with one refusal whatever the contribution's id; and only then whether the id is
     /// taken. Ids are unique per piece of knowledge, so the last check speaks only of contributions to knowledge this
     /// caller may read and revise, and nobody can probe for an id they could not see.
     /// </summary>
-    private Admission Admit(Contribution contribution, string knowledgeId, bool allowed, DateTimeOffset at)
+    private Admission Admit(GraphCaller caller, Contribution contribution, string knowledgeId, bool allowed, DateTimeOffset at)
     {
         if (contribution.Knowledge.Length > 0 && !string.Equals(contribution.Knowledge, knowledgeId, StringComparison.Ordinal))
             return new(null, GraphMutation.Refuse(GraphRedaction.SafeId(contribution.Id), $"the contribution is to '{contribution.Knowledge}', not to '{knowledgeId}'"));
         if (contribution.Problem() is { } problem)
             return new(null, GraphMutation.Refuse(GraphRedaction.SafeId(contribution.Id), problem));
+        if (!string.Equals(contribution.Contributor, caller.Agent, StringComparison.Ordinal))
+            return new(null, GraphMutation.Refuse(contribution.Id, $"{caller.Agent} may record only their own contribution, not one in somebody else's name"));
         if (!allowed)
             return new(null, GraphMutation.Refuse(contribution.Id, "no such knowledge, or none this caller may contribute to"));
         if (_contributions.ContainsKey((knowledgeId, contribution.Id)))
@@ -386,8 +384,9 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     /// <summary>
     /// Applies one journal line. Lines that carry a contribution go through the same checks as the write that made them —
-    /// the access policy, consent, source and permitted uses, the knowledge it is to, the contributor who may not review
-    /// their own — so a journal edited or written by hand cannot put into the store what the store would have refused.
+    /// the access policy, consent, source and permitted uses, the knowledge it is to, the caller who must be the
+    /// contributor and the contributor who may not review their own; a node or edge line without one is refused as the
+    /// write would have been — so a journal edited or written by hand cannot put into the store what the store would have refused.
     /// </summary>
     private void Apply(GraphJournalEntry entry, int number)
     {
@@ -403,7 +402,6 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
             GraphJournalEntry.Outcome => _graph.RecordOutcomeAs(caller, Need(entry.Id), entry.Held ?? throw Bad(number, "has no outcome"), at),
             GraphJournalEntry.Supersede => _graph.SupersedeAs(caller, Need(entry.Id), Need(entry.ById), at),
             GraphJournalEntry.Delete => _graph.DeleteAs(caller, Need(entry.Id), entry.Reason ?? "", at),
-            GraphJournalEntry.Import => Imported(_graph.Import(caller, entry.Snapshot ?? throw Bad(number, "has no snapshot"), at)),
             GraphJournalEntry.Contribute => ReplayContribution(caller, entry.Contribution ?? throw Bad(number, "is a contribution line with no contribution"), at, number),
             _ => throw Bad(number, $"is a '{entry.Kind}', which this store does not know"),
         };
@@ -451,9 +449,6 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
         && held.PermittedUses.SequenceEqual(line.PermittedUses, StringComparer.Ordinal)
         && held.At == line.At;
 
-    private static GraphMutation Imported(GraphImport import) =>
-        import.Taken > 0 ? new GraphMutation(MutationKind.Added, "import") : GraphMutation.Refuse("import", "nothing in the snapshot was taken");
-
     private InvalidDataException Bad(int number, string why) => new($"{Path}:{number} {why}");
 
     /// <summary>
@@ -489,8 +484,8 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
 /// <summary>
 /// One caller's view of a durable store: the same reads as a <see cref="GraphSession"/>, and every write journaled
-/// once the policy has admitted it. Contributions are made through the session too, so the contributor's caller is as
-/// fixed as anybody else's.
+/// once the policy has admitted it. Contributions are made through the session too, and only in the name of the
+/// session's own caller, so nobody records, or consents, for somebody else.
 /// </summary>
 public sealed class DurableGraphSession : ICognitiveGraph
 {
@@ -530,11 +525,16 @@ public sealed class DurableGraphSession : ICognitiveGraph
 
     public IReadOnlyList<GraphContradiction> Contradictions(GraphQuery? query = null) => _reads.Contradictions(query);
 
+    /// <summary>Refused: a durable graph keeps knowledge only with a contribution. Use <see cref="Put(GraphNode, Creatura.Graph.Contribution)"/>.</summary>
     public GraphMutation Put(GraphNode node) => _store.PutNode(Caller, node, null, DateTimeOffset.UtcNow);
 
+    /// <summary>Refused: a durable graph keeps knowledge only with a contribution. Use <see cref="Put(GraphEdge, Creatura.Graph.Contribution)"/>.</summary>
     public GraphMutation Put(GraphEdge edge) => _store.PutEdge(Caller, edge, null, DateTimeOffset.UtcNow);
 
-    /// <summary>Adds or revises a node and records who contributed it, on what terms, in one journal line. Nothing is written when either is refused.</summary>
+    /// <summary>
+    /// Adds or revises a node and records who contributed it, on what terms, in one journal line. The contributor must be
+    /// this caller. Nothing is written when either is refused.
+    /// </summary>
     public GraphMutation Put(GraphNode node, Contribution contribution) => _store.PutNode(Caller, node, contribution, DateTimeOffset.UtcNow);
 
     public GraphMutation Put(GraphEdge edge, Contribution contribution) => _store.PutEdge(Caller, edge, contribution, DateTimeOffset.UtcNow);

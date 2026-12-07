@@ -32,7 +32,7 @@ have many: two people telling the graph the same thing are two contributions to 
 | Field            | Meaning                                                                                      |
 |------------------|----------------------------------------------------------------------------------------------|
 | `id`             | The contribution's own id. Unique per piece of knowledge.                                    |
-| `contributor`    | Who gave it.                                                                                 |
+| `contributor`    | Who gave it. Always the agent of the caller who recorded it.                                 |
 | `knowledge`      | The node or relationship id it is to. Filled in by the store when it comes with a write.     |
 | `sourceMessage`  | The message it was given in, redacted on the way in like any other free text.               |
 | `mediaReference` | A file name, URI or ledger entry it was given in, when it was not a message.                 |
@@ -46,6 +46,21 @@ A contribution is refused, and nothing at all is written, when it has no contrib
 reference, no consent, or no permitted use, or when its id, contributor, media reference or any permitted use is shaped
 like a credential. Knowledge kept without consent is the one thing a durable graph must never hold, and consent to
 nothing in particular is not consent.
+
+### Knowledge comes in only with a contribution, from its contributor
+
+The durable store enforces that invariant rather than hoping for it:
+
+- **No knowledge without a contribution.** `Put(GraphNode)` and `Put(GraphEdge)` without a contribution are refused
+  (`DurableGraphStore.Uncontributed`), through the session and through `IGraphStore.Open` alike, and nothing is written.
+  `IGraphStore.Import` is refused for every node and edge in the snapshot, because a snapshot carries knowledge without
+  the contributions behind it; knowledge comes into a durable store one contributed write at a time. There is no other
+  ingestion path.
+- **The contributor is the caller.** A contribution's `contributor` must equal the session caller's `agent`, or the
+  write is refused before the access policy is consulted. A caller cannot claim consent on somebody else's behalf, and
+  cannot get round the self-review rule by naming somebody else as the contributor and then approving it. There is no
+  relay path: a contribution that somebody passes on for another person has to be recorded by a session opened as that
+  person, which is the job of whatever authenticates callers (out of scope here).
 
 ### Approval states
 
@@ -71,13 +86,12 @@ nulls left out. Every line has a `kind` and an `at` (the moment the write was fi
 
 | `kind`         | Fields                                    | Write                                   |
 |----------------|-------------------------------------------|-----------------------------------------|
-| `put-node`     | `node`, optional `contribution`           | `Put(GraphNode[, Contribution])`        |
-| `put-edge`     | `edge`, optional `contribution`           | `Put(GraphEdge[, Contribution])`        |
+| `put-node`     | `node`, `contribution`                    | `Put(GraphNode, Contribution)`          |
+| `put-edge`     | `edge`, `contribution`                    | `Put(GraphEdge, Contribution)`          |
 | `verify`       | `id`, `evidence`, `verifier`              | `Verify`                                |
 | `outcome`      | `id`, `held`                              | `RecordOutcome`                         |
 | `supersede`    | `id`, `byId`                              | `Supersede`                             |
 | `delete`       | `id`, `reason`                            | `Delete`                                |
-| `import`       | `snapshot`                                | `IGraphStore.Import`                    |
 | `contribution` | `contribution`                            | `Contribute`, `Review`                  |
 
 ```json
@@ -85,7 +99,7 @@ nulls left out. Every line has a `kind` and an `at` (the moment the write was fi
 {"kind":"contribution","at":"2026-01-05T10:00:00+00:00","caller":{"agent":"bob","tenant":"default","workspace":"default"},"contribution":{"id":"c-1","contributor":"alice","knowledge":"place:harbour","sourceMessage":"The harbour opens at six.","consent":true,"permittedUses":["answer-questions"],"approval":"Approved","reviewedBy":"bob","at":"2026-01-05T09:00:00+00:00"}}
 ```
 
-A write that comes with a contribution is one line, so a crash cannot keep the knowledge without the terms it was given
+A write that adds or revises knowledge always comes with a contribution and is one line, so a crash cannot keep the knowledge without the terms it was given
 on, or the other way round. A `contribution` line always carries the whole contribution in its new state.
 
 Only writes the policy admitted are journaled; a refused write leaves the file untouched. Free text is redacted before
@@ -100,9 +114,10 @@ Contributions are keyed by `knowledge` and `id`, and a later line replaces an ea
 three times is one contribution in its latest state.
 
 A line that carries a contribution is replayed through the same checks as the write that made it, not merely stored. A
-contribution on a `put-node` or `put-edge` line, or a new one on a `contribution` line, must be to the knowledge the
-line names, pass the source, consent, permitted-use and secret checks, be written by a caller who may revise that
-knowledge, and still be `Pending` with no reviewer. A `contribution` line for a contribution already held is a review:
+`put-node` or `put-edge` line without a contribution is refused, as is an `import` line. A contribution on a `put-node`
+or `put-edge` line, or a new one on a `contribution` line, must be to the knowledge the line names, pass the source,
+consent, permitted-use and secret checks, name the line's caller as its contributor, be written by a caller who may
+revise that knowledge, and still be `Pending` with no reviewer. A `contribution` line for a contribution already held is a review:
 the caller must be allowed to revise the knowledge and must not be the contributor, `reviewedBy` must be that caller (or
 absent for `Pending`), the approval must change, and nothing but the approval may differ from what is held.
 
