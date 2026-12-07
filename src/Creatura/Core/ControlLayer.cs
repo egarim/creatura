@@ -112,7 +112,8 @@ public sealed class ControlLayer
         List<TraceEvent>? trace = null,
         List<string>? notes = null,
         SelfModel? ledger = null,
-        IDistrust? distrust = null)
+        IDistrust? distrust = null,
+        AgentCharter? charter = null)
     {
         _world = world;
         _task = task;
@@ -120,6 +121,7 @@ public sealed class ControlLayer
         _frame = frame ?? HostFrame.Instance;
         _trace = trace ?? [];
         _notes = notes ?? [];
+        Charter = charter;
         Self = self;
         Ledger = ledger ?? self;
         Predictions = predictions ?? new PredictionTracker();
@@ -136,6 +138,12 @@ public sealed class ControlLayer
     public IWorldView World => _world;
 
     public AgentTask Task => _task;
+
+    /// <summary>
+    /// The agent's definition, when it has one: only its granted tools are offered and admitted, and every row the
+    /// layer records carries its id and version. Null keeps the layer's rows exactly as they were.
+    /// </summary>
+    public AgentCharter? Charter { get; }
 
     // ---- Ledger -------------------------------------------------------------------------------------------
 
@@ -186,11 +194,11 @@ public sealed class ControlLayer
     public void Note(string note) => _notes.Add(note);
 
     public void Record(string level, string setPoint, double stress, string action, TraceKind kind, string detail) =>
-        _trace.Add(new TraceEvent(Tick, level, setPoint, stress, Freedom, action, kind, detail));
+        _trace.Add(new TraceEvent(Tick, level, setPoint, stress, Freedom, action, kind, TraceText.WithCharter(detail, Charter)));
 
     /// <summary>A row with its own freedom column (a design's cell row carries the cell's freedom, not the layer's).</summary>
     public void Record(string level, string setPoint, double stress, double freedom, string action, TraceKind kind, string detail) =>
-        _trace.Add(new TraceEvent(Tick, level, setPoint, stress, freedom, action, kind, detail));
+        _trace.Add(new TraceEvent(Tick, level, setPoint, stress, freedom, action, kind, TraceText.WithCharter(detail, Charter)));
 
     public void Escalate(string escalation) => Escalation = escalation;
 
@@ -242,16 +250,24 @@ public sealed class ControlLayer
     /// <summary>Visibility: the tools the seat may see this tick. Distrusted tools are simply not offered.</summary>
     public IReadOnlyList<Tool> Offer() => Offer(null);
 
-    /// <summary>Visibility with the option space shaped after the quarantine (the regulator's rule, then the extensions). The result is what <see cref="Admit"/> judges against.</summary>
+    /// <summary>
+    /// Visibility with the option space shaped after the quarantine (the regulator's rule, then the extensions), and
+    /// with every tool the charter does not grant taken out last. The result is what <see cref="Admit"/> judges against.
+    /// </summary>
     public IReadOnlyList<Tool> Offer(Func<IReadOnlyList<Tool>, IReadOnlyList<Tool>>? shape)
     {
         var visible = Distrust.Visible(_world, Tick);
-        _visible = shape is null ? visible : shape(visible);
+        var shaped = shape is null ? visible : shape(visible);
+        _visible = Charter is null ? shaped : shaped.Where(t => Charter.Grants(t.Id)).ToList();
         return _visible;
     }
 
+    /// <summary>True when the charter, if any, grants the tool.</summary>
+    public bool IsGranted(string toolId) => Charter is null || Charter.Grants(toolId);
+
     public bool IsVisible(string toolId) =>
-        _world.AvailableTools.Any(t => string.Equals(t.Id, toolId, StringComparison.Ordinal))
+        IsGranted(toolId)
+        && _world.AvailableTools.Any(t => string.Equals(t.Id, toolId, StringComparison.Ordinal))
         && !Distrust.Hides(toolId, Tick);
 
     /// <summary>What the seat reads before it acts on the host: its own record, and the row that says the round began.</summary>
@@ -264,7 +280,7 @@ public sealed class ControlLayer
 
     /// <summary>
     /// Gatekeeper: may this tool run? Legality against the visible set first (a seat that names a tool it was not
-    /// offered is refused, never obeyed), then the gate for a release. A refusal spends budget; a refused release
+    /// offered is refused, never obeyed; a tool the charter does not grant is refused as not granted), then the gate for a release. A refusal spends budget; a refused release
     /// ends the round and leaves the decision to a human.
     /// </summary>
     public Admission Admit(string toolId)
@@ -272,6 +288,7 @@ public sealed class ControlLayer
         var tool = _world.Tool(toolId);
         var visible = Visible;
         RefusalReason? refusal = tool is null ? RefusalReason.NoSuchTool
+            : !IsGranted(toolId) ? RefusalReason.NotGranted
             : Distrust.Hides(toolId, Tick) ? RefusalReason.Quarantined
             : !IsVisible(toolId) ? RefusalReason.NotAvailable
             : visible.All(t => !string.Equals(t.Id, toolId, StringComparison.Ordinal)) ? RefusalReason.NotVisible
