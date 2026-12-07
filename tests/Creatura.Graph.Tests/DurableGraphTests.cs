@@ -342,6 +342,35 @@ public sealed class DurableGraphTests : IDisposable
     }
 
     [Fact]
+    public void ASecretInAMediaReferenceIsRefusedAndNeverJournaled()
+    {
+        const string token = "canary-token-0001";
+        using (var store = new DurableGraphStore(Journal))
+        {
+            var graph = store.Open(Graphs.Alice);
+            var canary = From("c-canary", "alice", "A message.") with { MediaReference = $"ledger:entry?{SecretCanary.KeyValue}" };
+            var embedded = From("c-token", "alice", "A message.") with { MediaReference = $"media/clip-01?token={token}" };
+
+            foreach (var leaky in new[] { canary, embedded })
+            {
+                var put = graph.Put(Graphs.Node($"thing:{leaky.Id}"), leaky);
+                Assert.Equal(MutationKind.Refused, put.Kind);
+                Assert.Equal(InMemoryGraphStore.RefusedSecret, put.Reason);
+            }
+
+            Assert.Null(graph.Node("thing:c-canary"));
+            Assert.Null(graph.Node("thing:c-token"));
+
+            // A query-string token is not one of the credential shapes an identifier is screened for; redaction catches it.
+            Assert.False(GraphRedaction.LooksLikeSecret(embedded.MediaReference));
+        }
+
+        var journal = File.ReadAllText(Journal);
+        Assert.False(SecretCanary.AppearsIn(journal));
+        Assert.DoesNotContain(token, journal);
+    }
+
+    [Fact]
     public void ASecretAsTheVerifierIsRefusedAndNeverJournaled()
     {
         using (var store = new DurableGraphStore(Journal))
@@ -391,6 +420,15 @@ public sealed class DurableGraphTests : IDisposable
         // A verifier is a name, not text to scrub, so a secret in one is refused outright.
         File.WriteAllLines(Journal, [node, verify.Replace("\"verifier\":\"bob\"", $"\"verifier\":{JsonSerializer.Serialize(SecretCanary.ApiKey)}")]);
         Assert.Contains($"{Journal}:2", Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal)).Message);
+
+        // A media reference is a reference, not text to scrub: one holding what redaction catches is refused on replay.
+        foreach (var reference in new[] { $"ledger:entry?{SecretCanary.KeyValue}", "ledger:entry?token=canary-token-0001" })
+        {
+            var leaky = RiverKeeper.Replace("\"sourceMessage\":\"Alice saw who reads the gauge.\",",
+                $"\"sourceMessage\":\"Alice saw who reads the gauge.\",\"mediaReference\":{JsonSerializer.Serialize(reference)},");
+            File.WriteAllLines(Journal, [leaky]);
+            Assert.Contains($"{Journal}:1", Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal)).Message);
+        }
     }
 
     private const string RiverKeeper =

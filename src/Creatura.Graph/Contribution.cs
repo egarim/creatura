@@ -59,7 +59,12 @@ public sealed record Contribution(string Id, string Contributor)
     {
         if (string.IsNullOrWhiteSpace(Id)) return "a contribution needs an id";
         if (string.IsNullOrWhiteSpace(Contributor)) return "a contribution needs a contributor";
+        // A media reference is a reference, not text to scrub: rewriting it would leave a value that no longer points at
+        // anything, so one that redaction would change is refused outright, as a verifier is. LooksLikeSecret alone is
+        // too narrow — a signed URI or a ledger entry can carry a token the greedy redactor catches and that check does
+        // not — so the redactor decides.
         if (GraphRedaction.LooksLikeSecret(Id) || GraphRedaction.LooksLikeSecret(Contributor) || GraphRedaction.LooksLikeSecret(MediaReference)
+            || (MediaReference is not null && !string.Equals(GraphRedaction.Text(MediaReference), MediaReference, StringComparison.Ordinal))
             || PermittedUses.Any(GraphRedaction.LooksLikeSecret))
             return InMemoryGraphStore.RefusedSecret;
         if (string.IsNullOrWhiteSpace(SourceMessage) && string.IsNullOrWhiteSpace(MediaReference))

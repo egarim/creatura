@@ -35,7 +35,7 @@ have many: two people telling the graph the same thing are two contributions to 
 | `contributor`    | Who gave it. Always the agent of the caller who recorded it.                                 |
 | `knowledge`      | The node or relationship id it is to. Filled in by the store when it comes with a write.     |
 | `sourceMessage`  | The message it was given in, redacted on the way in like any other free text.               |
-| `mediaReference` | A file name, URI or ledger entry it was given in, when it was not a message.                 |
+| `mediaReference` | A file name, URI or ledger entry it was given in, when it was not a message. Refused if redaction would change it. |
 | `consent`        | Whether the contributor agreed to it being kept.                                             |
 | `permittedUses`  | What the contributor agreed it may be used for, e.g. `answer-questions`. Open strings.       |
 | `approval`       | `Pending`, `Approved` or `Disputed`.                                                         |
@@ -43,9 +43,12 @@ have many: two people telling the graph the same thing are two contributions to 
 | `at`             | When it was recorded.                                                                        |
 
 A contribution is refused, and nothing at all is written, when it has no contributor, no source message and no media
-reference, no consent, or no permitted use, or when its id, contributor, media reference or any permitted use is shaped
-like a credential. Knowledge kept without consent is the one thing a durable graph must never hold, and consent to
-nothing in particular is not consent.
+reference, no consent, or no permitted use, or when its id, contributor or any permitted use is shaped like a
+credential. A media reference is refused on a stricter rule: one that redaction would change is refused outright,
+whether or not it matches a known credential shape (a signed URI or a ledger entry can carry a token the redactor
+catches and the credential-shape check does not). A reference is a pointer, not free text — scrubbing it would leave a
+value that points at nothing — so it is refused rather than rewritten. Knowledge kept without consent is the one thing a
+durable graph must never hold, and consent to nothing in particular is not consent.
 
 ### Knowledge comes in only with a contribution, from its contributor
 
@@ -105,8 +108,9 @@ on, or the other way round. A `contribution` line always carries the whole contr
 Only writes the policy admitted are journaled; a refused write leaves the file untouched. Free text is redacted before
 it is written, so the journal holds what the store holds and never a secret the store would have scrubbed. A `verify`
 whose `verifier` is shaped like a credential, or holds anything redaction would scrub, is refused rather than redacted:
-the verifier is a name the self-verification rule matches on, as an id is. Each line is flushed to disk before the write
-returns.
+the verifier is a name the self-verification rule matches on, as an id is. A contribution's `mediaReference` is held to
+the same rule for the same reason: a reference redaction would change no longer points at the media, so the
+contribution is refused and no line is written. Each line is flushed to disk before the write returns.
 
 ## Replay on open
 
@@ -125,8 +129,9 @@ absent for `Pending`), the approval must change, and nothing but the approval ma
 
 Every line is replayed through the write path, redaction included: node and edge summaries, attributes and evidence,
 `verify` evidence and `delete` reasons are scrubbed exactly as the original write would have scrubbed them, and a
-`verify` line with a secret as its verifier is refused. A secret written into the journal by hand therefore never
-reaches the in-memory graph, its reads or an export.
+`verify` line with a secret as its verifier is refused. A contribution whose `mediaReference` holds anything redaction
+would scrub is refused on replay too, on the same rule as a fresh write. A secret written into the journal by hand
+therefore never reaches the in-memory graph, its reads or an export.
 
 - **Idempotent.** Replay reads the file and does not write it, so opening one journal any number of times gives the
   same graph and the same contributions, none of them twice. Recording a contribution under an id the store already
