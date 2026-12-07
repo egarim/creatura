@@ -29,6 +29,9 @@
          node or a runtime it is skipped with the reason and the fix. -->
     <ProjectReference Include="..\..\src\Creatura\Creatura.csproj" />
     <ProjectReference Include="..\..\src\Creatura.Worlds.Terminal\Creatura.Worlds.Terminal.csproj" />
+    <!-- T-CRE-18: the SessionStart offer message is printed by the creatura cell hook, so the offer-message tests run
+         that command in process over a temporary home (OfferMessageTests.cs). -->
+    <ProjectReference Include="..\..\src\Creatura.Cli\Creatura.Cli.csproj" />
   </ItemGroup>
 
 </Project>
