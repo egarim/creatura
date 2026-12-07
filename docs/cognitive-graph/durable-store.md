@@ -31,7 +31,7 @@ have many: two people telling the graph the same thing are two contributions to 
 
 | Field            | Meaning                                                                                      |
 |------------------|----------------------------------------------------------------------------------------------|
-| `id`             | The contribution's own id. Unique in the store.                                              |
+| `id`             | The contribution's own id. Unique per piece of knowledge.                                    |
 | `contributor`    | Who gave it.                                                                                 |
 | `knowledge`      | The node or relationship id it is to. Filled in by the store when it comes with a write.     |
 | `sourceMessage`  | The message it was given in, redacted on the way in like any other free text.               |
@@ -43,8 +43,9 @@ have many: two people telling the graph the same thing are two contributions to 
 | `at`             | When it was recorded.                                                                        |
 
 A contribution is refused, and nothing at all is written, when it has no contributor, no source message and no media
-reference, no consent, or no permitted use. Knowledge kept without consent is the one thing a durable graph must never
-hold, and consent to nothing in particular is not consent.
+reference, no consent, or no permitted use, or when its id, contributor, media reference or any permitted use is shaped
+like a credential. Knowledge kept without consent is the one thing a durable graph must never hold, and consent to
+nothing in particular is not consent.
 
 ### Approval states
 
@@ -53,8 +54,14 @@ itself. Anybody who may revise the knowledge may then `Review` it to `Approved` 
 except the contributor — nobody approves their own contribution, for the same reason no agent verifies its own claim.
 A disputed contribution is kept, because a dispute is a finding too.
 
-Contributions are read through a session (`Contributions(knowledgeId)`, `Contribution(id)`) and only by a caller that
-may read the knowledge they are to, so the access policy covers them as it covers everything else.
+Contributions are read through a session (`Contributions(knowledgeId)`, `Contribution(id[, knowledgeId])`) and only by a
+caller that may read the knowledge they are to, so the access policy covers them as it covers everything else. Writing
+them is covered the same way, and in this order: what the caller sent is checked first (the knowledge it names, source,
+consent, permitted uses, secrets); then whether the caller may read and revise the knowledge, with one refusal whatever
+the contribution's id; and only then whether the id is taken. Ids are unique per piece of knowledge rather than per store,
+so the same id on two pieces of knowledge is two contributions, and a caller can never learn whether an id exists on
+knowledge it may not read. When a caller may read two contributions under one id, `Contribution` and `Review` take the
+knowledge id to say which.
 
 ## The journal
 
@@ -89,8 +96,15 @@ flushed to disk before the write returns.
 
 Opening a `DurableGraphStore` reads the journal from the top and applies every line to a fresh in-memory store, as the
 caller and at the moment recorded on it, so revisions, contradictions, tombstones and the audit come back as they were.
-Contributions are keyed by `id`, and a later line replaces an earlier one, so a contribution reviewed three times is one
-contribution in its latest state.
+Contributions are keyed by `knowledge` and `id`, and a later line replaces an earlier one, so a contribution reviewed
+three times is one contribution in its latest state.
+
+A line that carries a contribution is replayed through the same checks as the write that made it, not merely stored. A
+contribution on a `put-node` or `put-edge` line, or a new one on a `contribution` line, must be to the knowledge the
+line names, pass the source, consent, permitted-use and secret checks, be written by a caller who may revise that
+knowledge, and still be `Pending` with no reviewer. A `contribution` line for a contribution already held is a review:
+the caller must be allowed to revise the knowledge and must not be the contributor, `reviewedBy` must be that caller (or
+absent for `Pending`), the approval must change, and nothing but the approval may differ from what is held.
 
 - **Idempotent.** Replay reads the file and does not write it, so opening one journal any number of times gives the
   same graph and the same contributions, none of them twice. Recording a contribution under an id the store already
@@ -98,7 +112,8 @@ contribution in its latest state.
 - **A torn tail is repaired.** A last line without its newline is what a crash in the middle of an append leaves. If it
   parses it is kept and finished with a newline; if not, it is cut off. This is the only time opening writes the file.
 - **Anything else that does not replay is an error.** A line that is not JSON, names an unknown kind, or is refused on
-  replay (because the store was opened with a different schema or policy than the one that wrote it) throws
+  replay (because the store was opened with a different schema or policy than the one that wrote it, or because the
+  line holds a write or a contribution the store would have refused, as a hand-edited journal might) throws
   `InvalidDataException` with the file and line number. A journal that replays to a different graph than the one that
   wrote it has lost knowledge, and saying so is better than carrying on.
 

@@ -65,8 +65,9 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     private readonly object _write = new();
     private readonly InMemoryGraphStore _graph;
-    private readonly Dictionary<string, Contribution> _contributions = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Knowledge, string Id), Contribution> _contributions = new();
     private StreamWriter? _journal;
+    private bool _replaying;
 
     /// <summary>Opens the journal at <paramref name="path"/>, creating it when there is none, and replays every line in it.</summary>
     public DurableGraphStore(string path, GraphSchema? schema = null, IGraphAccessPolicy? policy = null)
@@ -74,7 +75,9 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
         Path = System.IO.Path.GetFullPath(path);
         _graph = new InMemoryGraphStore(schema, policy);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        _replaying = true;
         Replayed = Replay();
+        _replaying = false;
         var stream = new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.Read);
         _journal = new StreamWriter(stream, new UTF8Encoding(false)) { NewLine = "\n" };
     }
@@ -138,31 +141,39 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
     internal GraphMutation PutNode(GraphCaller caller, GraphNode node, Contribution? contribution, DateTimeOffset at)
     {
         node = InMemoryGraphStore.Clean(node);
-        lock (_write)
-        {
-            var given = contribution is null ? null : Admit(contribution, node.Id, at);
-            if (given is { Refusal: { } refused }) return refused;
-            var mutation = _graph.PutNodeAs(caller, node, at);
-            if (!mutation.Applied) return mutation;
-            if (given?.Contribution is { } kept) _contributions[kept.Id] = kept;
-            Append(new GraphJournalEntry(GraphJournalEntry.PutNode, at) { Caller = caller, Node = node, Contribution = given?.Contribution });
-            return mutation;
-        }
+        lock (_write) return PutNodeClean(caller, node, contribution, at);
     }
 
     internal GraphMutation PutEdge(GraphCaller caller, GraphEdge edge, Contribution? contribution, DateTimeOffset at)
     {
         edge = InMemoryGraphStore.Clean(edge);
-        lock (_write)
-        {
-            var given = contribution is null ? null : Admit(contribution, edge.Id, at);
-            if (given is { Refusal: { } refused }) return refused;
-            var mutation = _graph.PutEdgeAs(caller, edge, at);
-            if (!mutation.Applied) return mutation;
-            if (given?.Contribution is { } kept) _contributions[kept.Id] = kept;
-            Append(new GraphJournalEntry(GraphJournalEntry.PutEdge, at) { Caller = caller, Edge = edge, Contribution = given?.Contribution });
-            return mutation;
-        }
+        lock (_write) return PutEdgeClean(caller, edge, contribution, at);
+    }
+
+    private GraphMutation PutNodeClean(GraphCaller caller, GraphNode node, Contribution? contribution, DateTimeOffset at)
+    {
+        var given = contribution is null
+            ? null
+            : Admit(contribution, node.Id, _graph.MayContributeTo(caller, node.Id, node.Warrant.Scope, edge: false), at);
+        if (given is { Refusal: { } refused }) return refused;
+        var mutation = _graph.PutNodeAs(caller, node, at);
+        if (!mutation.Applied) return mutation;
+        Keep(given?.Contribution);
+        Append(new GraphJournalEntry(GraphJournalEntry.PutNode, at) { Caller = caller, Node = node, Contribution = given?.Contribution });
+        return mutation;
+    }
+
+    private GraphMutation PutEdgeClean(GraphCaller caller, GraphEdge edge, Contribution? contribution, DateTimeOffset at)
+    {
+        var given = contribution is null
+            ? null
+            : Admit(contribution, edge.Id, _graph.MayContributeTo(caller, edge.Id, edge.Warrant.Scope, edge: true), at);
+        if (given is { Refusal: { } refused }) return refused;
+        var mutation = _graph.PutEdgeAs(caller, edge, at);
+        if (!mutation.Applied) return mutation;
+        Keep(given?.Contribution);
+        Append(new GraphJournalEntry(GraphJournalEntry.PutEdge, at) { Caller = caller, Edge = edge, Contribution = given?.Contribution });
+        return mutation;
     }
 
     internal GraphMutation Verify(GraphCaller caller, string id, string evidence, string verifier, DateTimeOffset at)
@@ -217,26 +228,30 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
     {
         lock (_write)
         {
-            if (!Revisable(caller, contribution.Knowledge))
-                return GraphMutation.Refuse(contribution.Id, "no such knowledge, or none this caller may revise");
-            var given = Admit(contribution, contribution.Knowledge, at);
+            var given = Admit(contribution, contribution.Knowledge, Revisable(caller, contribution.Knowledge), at);
             if (given.Refusal is { } refused) return refused;
-            _contributions[given.Contribution!.Id] = given.Contribution;
+            Keep(given.Contribution);
             Append(new GraphJournalEntry(GraphJournalEntry.Contribute, at) { Caller = caller, Contribution = given.Contribution });
-            return new GraphMutation(MutationKind.Added, given.Contribution.Id);
+            return new GraphMutation(MutationKind.Added, given.Contribution!.Id);
         }
     }
 
     /// <summary>
     /// Approves or disputes a contribution, or puts it back to pending. Refused when the reviewer is the contributor:
-    /// nobody approves their own contribution, for the same reason no agent verifies its own claim.
+    /// nobody approves their own contribution, for the same reason no agent verifies its own claim. Contribution ids are
+    /// unique per piece of knowledge, so <paramref name="knowledgeId"/> is needed only when this caller may review two
+    /// contributions under one id.
     /// </summary>
-    internal GraphMutation Review(GraphCaller caller, string contributionId, ContributionApproval approval, DateTimeOffset at)
+    internal GraphMutation Review(GraphCaller caller, string contributionId, ContributionApproval approval, string? knowledgeId, DateTimeOffset at)
     {
         lock (_write)
         {
-            if (!_contributions.TryGetValue(contributionId, out var held) || !Revisable(caller, held.Knowledge))
+            var found = Matching(contributionId, knowledgeId, k => Revisable(caller, k));
+            if (found.Count == 0)
                 return GraphMutation.Refuse(contributionId, "no such contribution, or none this caller may review");
+            if (found.Count > 1)
+                return GraphMutation.Refuse(contributionId, "more than one contribution this caller may review has this id; name the knowledge it is to");
+            var held = found[0];
             if (string.Equals(caller.Agent, held.Contributor, StringComparison.Ordinal))
                 return GraphMutation.Refuse(contributionId, $"{caller.Agent} contributed this and may not review it");
             if (held.Approval == approval) return new GraphMutation(MutationKind.Unchanged, contributionId, $"already {approval.ToString().ToLowerInvariant()}");
@@ -245,7 +260,7 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
                 Approval = approval,
                 ReviewedBy = approval == ContributionApproval.Pending ? null : caller.Agent,
             };
-            _contributions[contributionId] = reviewed;
+            Keep(reviewed);
             Append(new GraphJournalEntry(GraphJournalEntry.Contribute, at) { Caller = caller, Contribution = reviewed });
             return new GraphMutation(MutationKind.Revised, contributionId, approval.ToString().ToLowerInvariant());
         }
@@ -267,26 +282,37 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
         }
     }
 
-    internal Contribution? ContributionAs(GraphCaller caller, string contributionId)
+    /// <summary>The contribution under this id that this caller may read, or null when there is none or more than one and no knowledge was named.</summary>
+    internal Contribution? ContributionAs(GraphCaller caller, string contributionId, string? knowledgeId)
     {
-        Contribution? held;
-        lock (_write) _contributions.TryGetValue(contributionId, out held);
-        return held is not null && Readable(caller, held.Knowledge) ? held : null;
+        lock (_write)
+        {
+            var found = Matching(contributionId, knowledgeId, k => Readable(caller, k));
+            return found.Count == 1 ? found[0] : null;
+        }
     }
 
     // ---------------------------------------------------------------- the internals
 
     private sealed record Admission(Contribution? Contribution, GraphMutation? Refusal);
 
-    /// <summary>The contribution as it will be kept, or why it will not be: new contributions start pending whatever they say.</summary>
-    private Admission Admit(Contribution contribution, string knowledgeId, DateTimeOffset at)
+    /// <summary>
+    /// The contribution as it will be kept, or why it will not be: new contributions start pending whatever they say.
+    /// What the caller sent is checked first; then whether the caller may keep a contribution to this knowledge at all
+    /// (<paramref name="allowed"/>), with one refusal whatever the contribution's id; and only then whether the id is
+    /// taken. Ids are unique per piece of knowledge, so the last check speaks only of contributions to knowledge this
+    /// caller may read and revise, and nobody can probe for an id they could not see.
+    /// </summary>
+    private Admission Admit(Contribution contribution, string knowledgeId, bool allowed, DateTimeOffset at)
     {
         if (contribution.Knowledge.Length > 0 && !string.Equals(contribution.Knowledge, knowledgeId, StringComparison.Ordinal))
-            return new(null, GraphMutation.Refuse(contribution.Id, $"the contribution is to '{contribution.Knowledge}', not to '{knowledgeId}'"));
+            return new(null, GraphMutation.Refuse(GraphRedaction.SafeId(contribution.Id), $"the contribution is to '{contribution.Knowledge}', not to '{knowledgeId}'"));
         if (contribution.Problem() is { } problem)
             return new(null, GraphMutation.Refuse(GraphRedaction.SafeId(contribution.Id), problem));
-        if (_contributions.ContainsKey(contribution.Id))
-            return new(null, GraphMutation.Refuse(contribution.Id, "a contribution with this id is already recorded"));
+        if (!allowed)
+            return new(null, GraphMutation.Refuse(contribution.Id, "no such knowledge, or none this caller may contribute to"));
+        if (_contributions.ContainsKey((knowledgeId, contribution.Id)))
+            return new(null, GraphMutation.Refuse(contribution.Id, "a contribution with this id is already recorded to this knowledge"));
         return new(contribution.Clean() with
         {
             Knowledge = knowledgeId,
@@ -295,6 +321,18 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
             At = contribution.At == default ? at : contribution.At,
         }, null);
     }
+
+    private void Keep(Contribution? contribution)
+    {
+        if (contribution is not null) _contributions[(contribution.Knowledge, contribution.Id)] = contribution;
+    }
+
+    private List<Contribution> Matching(string contributionId, string? knowledgeId, Func<string, bool> may) =>
+        _contributions.Values
+            .Where(c => string.Equals(c.Id, contributionId, StringComparison.Ordinal)
+                        && (knowledgeId is null || string.Equals(c.Knowledge, knowledgeId, StringComparison.Ordinal))
+                        && may(c.Knowledge))
+            .ToList();
 
     private bool Readable(GraphCaller caller, string id) =>
         _graph.NodeAs(caller, id) is not null || _graph.EdgeAs(caller, id) is not null;
@@ -307,6 +345,7 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     private void Append(GraphJournalEntry entry)
     {
+        if (_replaying) return;
         var journal = _journal ?? throw new ObjectDisposedException(nameof(DurableGraphStore));
         journal.WriteLine(JsonSerializer.Serialize(entry, Json));
         journal.Flush();
@@ -345,39 +384,72 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
         return count;
     }
 
+    /// <summary>
+    /// Applies one journal line. Lines that carry a contribution go through the same checks as the write that made them —
+    /// the access policy, consent, source and permitted uses, the knowledge it is to, the contributor who may not review
+    /// their own — so a journal edited or written by hand cannot put into the store what the store would have refused.
+    /// </summary>
     private void Apply(GraphJournalEntry entry, int number)
     {
         var caller = entry.Caller ?? throw Bad(number, "names no caller");
         var at = entry.At;
-        GraphMutation? mutation = entry.Kind switch
+        if (entry.Kind is not (GraphJournalEntry.PutNode or GraphJournalEntry.PutEdge or GraphJournalEntry.Contribute) && entry.Contribution is not null)
+            throw Bad(number, $"is a '{entry.Kind}', which carries no contribution");
+        var mutation = entry.Kind switch
         {
-            GraphJournalEntry.PutNode => _graph.PutNodeAs(caller, entry.Node ?? throw Bad(number, "has no node"), at),
-            GraphJournalEntry.PutEdge => _graph.PutEdgeAs(caller, entry.Edge ?? throw Bad(number, "has no edge"), at),
+            GraphJournalEntry.PutNode => PutNodeClean(caller, entry.Node ?? throw Bad(number, "has no node"), Fresh(entry.Contribution, number), at),
+            GraphJournalEntry.PutEdge => PutEdgeClean(caller, entry.Edge ?? throw Bad(number, "has no edge"), Fresh(entry.Contribution, number), at),
             GraphJournalEntry.Verify => _graph.VerifyAs(caller, Need(entry.Id), entry.Evidence ?? "", entry.Verifier ?? "", at),
             GraphJournalEntry.Outcome => _graph.RecordOutcomeAs(caller, Need(entry.Id), entry.Held ?? throw Bad(number, "has no outcome"), at),
             GraphJournalEntry.Supersede => _graph.SupersedeAs(caller, Need(entry.Id), Need(entry.ById), at),
             GraphJournalEntry.Delete => _graph.DeleteAs(caller, Need(entry.Id), entry.Reason ?? "", at),
             GraphJournalEntry.Import => Imported(_graph.Import(caller, entry.Snapshot ?? throw Bad(number, "has no snapshot"), at)),
-            GraphJournalEntry.Contribute => null,
+            GraphJournalEntry.Contribute => ReplayContribution(caller, entry.Contribution ?? throw Bad(number, "is a contribution line with no contribution"), at, number),
             _ => throw Bad(number, $"is a '{entry.Kind}', which this store does not know"),
         };
-        if (mutation is { Applied: false })
+        if (!mutation.Applied)
             throw Bad(number, $"did not replay: {mutation.Kind.ToString().ToLowerInvariant()} {mutation.Id}{(mutation.Reason is null ? "" : $": {mutation.Reason}")}");
-
-        // Keyed by id, so a contribution reviewed three times is one contribution in its latest state.
-        if (entry.Contribution is { } contribution)
-        {
-            if (string.IsNullOrWhiteSpace(contribution.Id) || string.IsNullOrWhiteSpace(contribution.Knowledge))
-                throw Bad(number, "has a contribution without an id or the knowledge it is to");
-            _contributions[contribution.Id] = contribution;
-        }
-        else if (entry.Kind == GraphJournalEntry.Contribute)
-        {
-            throw Bad(number, "is a contribution line with no contribution");
-        }
 
         string Need(string? value) => value ?? throw Bad(number, "has no id");
     }
+
+    /// <summary>A contribution as it was first recorded: pending, unreviewed, dated and to named knowledge, or the line is refused.</summary>
+    private Contribution? Fresh(Contribution? contribution, int number)
+    {
+        if (contribution is null) return null;
+        if (string.IsNullOrWhiteSpace(contribution.Knowledge))
+            throw Bad(number, "has a contribution without the knowledge it is to");
+        if (contribution.Approval != ContributionApproval.Pending || contribution.ReviewedBy is not null)
+            throw Bad(number, "records a contribution that arrived already reviewed");
+        if (contribution.At == default)
+            throw Bad(number, "has a contribution with no time");
+        return contribution;
+    }
+
+    /// <summary>
+    /// A <c>contribution</c> line: a new contribution when none is held under its knowledge and id, and otherwise a
+    /// review of the one that is, which may change its approval and nothing else.
+    /// </summary>
+    private GraphMutation ReplayContribution(GraphCaller caller, Contribution contribution, DateTimeOffset at, int number)
+    {
+        if (!_contributions.TryGetValue((contribution.Knowledge, contribution.Id), out var held))
+            return Contribute(caller, Fresh(contribution, number)!, at);
+        if (contribution.Problem() is { } problem) throw Bad(number, problem);
+        if (!SameTerms(held, contribution))
+            throw Bad(number, "changes a contribution's terms, which a review may not do");
+        var reviewed = Review(caller, contribution.Id, contribution.Approval, contribution.Knowledge, at);
+        if (reviewed.Applied && !string.Equals(_contributions[(contribution.Knowledge, contribution.Id)].ReviewedBy, contribution.ReviewedBy, StringComparison.Ordinal))
+            throw Bad(number, "names a reviewer other than the caller who reviewed it");
+        return reviewed;
+    }
+
+    private static bool SameTerms(Contribution held, Contribution line) =>
+        string.Equals(held.Contributor, line.Contributor, StringComparison.Ordinal)
+        && string.Equals(held.SourceMessage, line.SourceMessage, StringComparison.Ordinal)
+        && string.Equals(held.MediaReference, line.MediaReference, StringComparison.Ordinal)
+        && held.Consent == line.Consent
+        && held.PermittedUses.SequenceEqual(line.PermittedUses, StringComparer.Ordinal)
+        && held.At == line.At;
 
     private static GraphMutation Imported(GraphImport import) =>
         import.Taken > 0 ? new GraphMutation(MutationKind.Added, "import") : GraphMutation.Refuse("import", "nothing in the snapshot was taken");
@@ -470,13 +542,15 @@ public sealed class DurableGraphSession : ICognitiveGraph
     /// <summary>Records a contribution to knowledge already in the graph, named by <see cref="Contribution.Knowledge"/>.</summary>
     public GraphMutation Contribute(Contribution contribution) => _store.Contribute(Caller, contribution, DateTimeOffset.UtcNow);
 
-    /// <summary>Approves or disputes a contribution as this caller, who may not be its contributor.</summary>
-    public GraphMutation Review(string contributionId, ContributionApproval approval) => _store.Review(Caller, contributionId, approval, DateTimeOffset.UtcNow);
+    /// <summary>Approves or disputes a contribution as this caller, who may not be its contributor. Name the knowledge when this caller may review two contributions under one id.</summary>
+    public GraphMutation Review(string contributionId, ContributionApproval approval, string? knowledgeId = null) =>
+        _store.Review(Caller, contributionId, approval, knowledgeId, DateTimeOffset.UtcNow);
 
     /// <summary>Who contributed one piece of knowledge, and on what terms; empty when this caller may not read it.</summary>
     public IReadOnlyList<Contribution> Contributions(string knowledgeId) => _store.ContributionsTo(Caller, knowledgeId);
 
-    public Contribution? Contribution(string contributionId) => _store.ContributionAs(Caller, contributionId);
+    /// <summary>A contribution by id; name the knowledge when this caller may read two contributions under one id.</summary>
+    public Contribution? Contribution(string contributionId, string? knowledgeId = null) => _store.ContributionAs(Caller, contributionId, knowledgeId);
 
     public GraphMutation Verify(string id, string evidence, string verifier) => _store.Verify(Caller, id, evidence, verifier, DateTimeOffset.UtcNow);
 

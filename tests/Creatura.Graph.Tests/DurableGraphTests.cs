@@ -218,4 +218,96 @@ public sealed class DurableGraphTests : IDisposable
         Assert.Null(store.Open(Graphs.Outsider).Contribution("c-1"));
         Assert.Equal(MutationKind.Refused, store.Open(Graphs.Outsider).Review("c-1", ContributionApproval.Disputed).Kind);
     }
+
+    [Fact]
+    public void AContributionIdCannotBeProbedByACallerWhoMayNotReadItsKnowledge()
+    {
+        using var store = new DurableGraphStore(Journal);
+        Assert.True(store.Open(Graphs.Alice).Put(Graphs.Node("thing:a"), From("c-1", "alice", "A message.")).Applied);
+        var outsider = store.Open(Graphs.Outsider);
+
+        // Writing the knowledge is refused before the id is looked at, in the same words whether the id is taken or not.
+        var taken = outsider.Put(Graphs.Node("thing:a"), From("c-1", "mallory", "Probe."));
+        var free = outsider.Put(Graphs.Node("thing:a"), From("c-free", "mallory", "Probe."));
+        Assert.Equal(MutationKind.Refused, taken.Kind);
+        Assert.Equal(free.Reason, taken.Reason);
+        Assert.Equal(free.Reason, outsider.Contribute(From("c-1", "mallory", "Probe.") with { Knowledge = "thing:a" }).Reason);
+
+        // Ids are unique per piece of knowledge, so the same id on knowledge of the outsider's own is simply recorded.
+        var own = Graphs.Node("thing:own", warrant: GraphWarrant.Plain with { Scope = Graphs.Outsider.Scope });
+        Assert.True(outsider.Put(own, From("c-1", "mallory", "Mine.")).Applied);
+        Assert.Equal("mallory", outsider.Contribution("c-1")!.Contributor);
+        Assert.Equal("alice", store.Open(Graphs.Bob).Contribution("c-1")!.Contributor);
+    }
+
+    [Fact]
+    public void ASecretInAPermittedUseIsRefusedAndNeverJournaled()
+    {
+        using (var store = new DurableGraphStore(Journal))
+        {
+            var graph = store.Open(Graphs.Alice);
+            var leaky = From("c-1", "alice", "A message.") with { PermittedUses = ["answer-questions", SecretCanary.ApiKey] };
+            var put = graph.Put(Graphs.Node("thing:a"), leaky);
+            Assert.Equal(MutationKind.Refused, put.Kind);
+            Assert.Equal(InMemoryGraphStore.RefusedSecret, put.Reason);
+            Assert.Null(graph.Node("thing:a"));
+        }
+
+        Assert.False(SecretCanary.AppearsIn(File.ReadAllText(Journal)));
+    }
+
+    private const string RiverKeeper =
+        """{"kind":"put-node","at":"2026-01-05T09:00:00+00:00","caller":{"agent":"alice","tenant":"default","workspace":"default"},"node":{"id":"person:river-keeper","entityType":"Person","category":"Social"}}""";
+
+    private static string ContributionLine(string agent, string contribution) =>
+        $$"""{"kind":"contribution","at":"2026-01-05T09:01:00+00:00","caller":{"agent":"{{agent}}","tenant":"default","workspace":"default"},"contribution":{{contribution}}}""";
+
+    private const string Gauge =
+        """{"id":"c-gauge","contributor":"carol","knowledge":"person:river-keeper","sourceMessage":"Carol told us who keeps the gauge.","consent":true,"permittedUses":["answer-questions"],"approval":"Pending","at":"2026-01-05T09:01:00+00:00"}""";
+
+    [Theory]
+    [InlineData("without consent", """{"id":"c-gauge","contributor":"carol","knowledge":"person:river-keeper","sourceMessage":"Carol told us.","consent":false,"permittedUses":["answer-questions"],"approval":"Pending","at":"2026-01-05T09:01:00+00:00"}""")]
+    [InlineData("without a permitted use", """{"id":"c-gauge","contributor":"carol","knowledge":"person:river-keeper","sourceMessage":"Carol told us.","consent":true,"permittedUses":[],"approval":"Pending","at":"2026-01-05T09:01:00+00:00"}""")]
+    [InlineData("already approved", """{"id":"c-gauge","contributor":"carol","knowledge":"person:river-keeper","sourceMessage":"Carol told us.","consent":true,"permittedUses":["answer-questions"],"approval":"Approved","reviewedBy":"alice","at":"2026-01-05T09:01:00+00:00"}""")]
+    [InlineData("to knowledge that is not there", """{"id":"c-gauge","contributor":"carol","knowledge":"person:nobody","sourceMessage":"Carol told us.","consent":true,"permittedUses":["answer-questions"],"approval":"Pending","at":"2026-01-05T09:01:00+00:00"}""")]
+    public void ReplayRefusesAContributionTheStoreWouldHaveRefused(string why, string contribution)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllLines(Journal, [RiverKeeper, ContributionLine("alice", contribution)]);
+
+        var error = Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal));
+        Assert.Contains($"{Journal}:2", error.Message);
+        Assert.False(string.IsNullOrEmpty(why));
+    }
+
+    [Fact]
+    public void ReplayRefusesAContributionByACallerWhoMayNotReviseTheKnowledge()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllLines(Journal,
+        [
+            RiverKeeper,
+            """{"kind":"contribution","at":"2026-01-05T09:01:00+00:00","caller":{"agent":"mallory","tenant":"other-tenant","workspace":"default"},"contribution":""" + Gauge + "}",
+        ]);
+
+        Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal));
+    }
+
+    [Fact]
+    public void ReplayRefusesAReviewByTheContributorOrOneThatChangesTheTerms()
+    {
+        Directory.CreateDirectory(_dir);
+        var selfReview = Gauge.Replace("\"Pending\"", "\"Approved\",\"reviewedBy\":\"carol\"");
+        File.WriteAllLines(Journal, [RiverKeeper, ContributionLine("alice", Gauge), ContributionLine("carol", selfReview)]);
+        Assert.Contains($"{Journal}:3", Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal)).Message);
+
+        var rewritten = Gauge.Replace("\"Pending\"", "\"Approved\",\"reviewedBy\":\"bob\"").Replace("answer-questions", "sell-to-anyone");
+        File.WriteAllLines(Journal, [RiverKeeper, ContributionLine("alice", Gauge), ContributionLine("bob", rewritten)]);
+        Assert.Contains($"{Journal}:3", Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal)).Message);
+
+        var review = Gauge.Replace("\"Pending\"", "\"Approved\",\"reviewedBy\":\"bob\"");
+        File.WriteAllLines(Journal, [RiverKeeper, ContributionLine("alice", Gauge), ContributionLine("bob", review)]);
+        using var store = new DurableGraphStore(Journal);
+        Assert.Equal(ContributionApproval.Approved, store.Open(Graphs.Alice).Contribution("c-gauge")!.Approval);
+    }
 }

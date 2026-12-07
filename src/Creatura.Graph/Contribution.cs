@@ -59,7 +59,8 @@ public sealed record Contribution(string Id, string Contributor)
     {
         if (string.IsNullOrWhiteSpace(Id)) return "a contribution needs an id";
         if (string.IsNullOrWhiteSpace(Contributor)) return "a contribution needs a contributor";
-        if (GraphRedaction.LooksLikeSecret(Id) || GraphRedaction.LooksLikeSecret(Contributor) || GraphRedaction.LooksLikeSecret(MediaReference))
+        if (GraphRedaction.LooksLikeSecret(Id) || GraphRedaction.LooksLikeSecret(Contributor) || GraphRedaction.LooksLikeSecret(MediaReference)
+            || PermittedUses.Any(GraphRedaction.LooksLikeSecret))
             return InMemoryGraphStore.RefusedSecret;
         if (string.IsNullOrWhiteSpace(SourceMessage) && string.IsNullOrWhiteSpace(MediaReference))
             return "a contribution needs a source message or a media reference";

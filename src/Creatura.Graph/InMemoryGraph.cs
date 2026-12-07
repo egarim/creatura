@@ -626,6 +626,24 @@ public sealed class InMemoryGraphStore : IGraphStore
         return null;
     }
 
+    /// <summary>
+    /// Whether a put of knowledge under this id, in this scope, would be admitted and leave this caller able to read and
+    /// revise it. A contribution that comes with a put has to pass this before anything about contributions is looked
+    /// at, so a caller who may not keep the knowledge learns nothing about the contributions to it.
+    /// </summary>
+    internal bool MayContributeTo(GraphCaller caller, string id, GraphScope scope, bool edge)
+    {
+        lock (_gate)
+        {
+            if (!Policy.MayRead(caller, scope) || !Policy.MayWrite(caller, scope)) return false;
+            var existing = edge
+                ? _edges.TryGetValue(id, out var e) ? e.Warrant : null
+                : _nodes.TryGetValue(id, out var n) ? n.Warrant : null;
+            return existing is null
+                   || (existing.State != GraphState.Deleted && Policy.MayRead(caller, existing.Scope) && Policy.MayWrite(caller, existing.Scope));
+        }
+    }
+
     private void Revise(string id, GraphWarrant warrant)
     {
         if (_nodes.TryGetValue(id, out var node)) _nodes[id] = node with { Warrant = warrant };
