@@ -1,0 +1,120 @@
+# The cognitive graph: the durable store
+
+Everything here is in `src/Creatura.Graph` (`DurableGraphStore.cs`, `Contribution.cs`), namespace `Creatura.Graph`,
+package-free. [The data model](data-model.md) describes the knowledge itself; this describes how it survives a
+restart and who it came from.
+
+`InMemoryGraphStore` is rebuilt for every run, which is what an experiment wants. A graph that people contribute to
+has to outlive the process, and has to remember who contributed what and on which terms. `DurableGraphStore` is the
+in-memory store with a journal behind it: every write the access policy admitted is appended to a JSON-lines file, and
+the file is replayed when the store is opened. No database is chosen (issue #109); the contract is still `IGraphStore`.
+
+```csharp
+using var store = new DurableGraphStore("data/graph.jsonl", GraphSchema.Benchmark());
+var alice = store.Open(new GraphCaller("alice"));
+
+alice.Put(new GraphNode("place:harbour", "Place", GraphCategory.Environmental),
+    new Contribution("c-1", "alice")
+    {
+        SourceMessage = "The harbour opens at six.",
+        Consent = true,
+        PermittedUses = ["answer-questions"],
+    });
+
+store.Open(new GraphCaller("bob")).Review("c-1", ContributionApproval.Approved);
+```
+
+## Contributions
+
+A `Contribution` records who gave a piece of knowledge to the graph and on what terms. One node or relationship may
+have many: two people telling the graph the same thing are two contributions to one node.
+
+| Field            | Meaning                                                                                      |
+|------------------|----------------------------------------------------------------------------------------------|
+| `id`             | The contribution's own id. Unique in the store.                                              |
+| `contributor`    | Who gave it.                                                                                 |
+| `knowledge`      | The node or relationship id it is to. Filled in by the store when it comes with a write.     |
+| `sourceMessage`  | The message it was given in, redacted on the way in like any other free text.               |
+| `mediaReference` | A file name, URI or ledger entry it was given in, when it was not a message.                 |
+| `consent`        | Whether the contributor agreed to it being kept.                                             |
+| `permittedUses`  | What the contributor agreed it may be used for, e.g. `answer-questions`. Open strings.       |
+| `approval`       | `Pending`, `Approved` or `Disputed`.                                                         |
+| `reviewedBy`     | Who last approved or disputed it.                                                            |
+| `at`             | When it was recorded.                                                                        |
+
+A contribution is refused, and nothing at all is written, when it has no contributor, no source message and no media
+reference, no consent, or no permitted use. Knowledge kept without consent is the one thing a durable graph must never
+hold, and consent to nothing in particular is not consent.
+
+### Approval states
+
+Every contribution is recorded as `Pending`, whatever it says: a contribution that arrived approved would have approved
+itself. Anybody who may revise the knowledge may then `Review` it to `Approved` or `Disputed` (or back to `Pending`),
+except the contributor — nobody approves their own contribution, for the same reason no agent verifies its own claim.
+A disputed contribution is kept, because a dispute is a finding too.
+
+Contributions are read through a session (`Contributions(knowledgeId)`, `Contribution(id)`) and only by a caller that
+may read the knowledge they are to, so the access policy covers them as it covers everything else.
+
+## The journal
+
+One JSON object per line, UTF-8, `\n`-terminated, in the snapshot's own conventions: camelCase names, enums by name,
+nulls left out. Every line has a `kind` and an `at` (the moment the write was first made) and a `caller`
+(`agent`, `tenant`, `workspace`); the rest depends on the kind.
+
+| `kind`         | Fields                                    | Write                                   |
+|----------------|-------------------------------------------|-----------------------------------------|
+| `put-node`     | `node`, optional `contribution`           | `Put(GraphNode[, Contribution])`        |
+| `put-edge`     | `edge`, optional `contribution`           | `Put(GraphEdge[, Contribution])`        |
+| `verify`       | `id`, `evidence`, `verifier`              | `Verify`                                |
+| `outcome`      | `id`, `held`                              | `RecordOutcome`                         |
+| `supersede`    | `id`, `byId`                              | `Supersede`                             |
+| `delete`       | `id`, `reason`                            | `Delete`                                |
+| `import`       | `snapshot`                                | `IGraphStore.Import`                    |
+| `contribution` | `contribution`                            | `Contribute`, `Review`                  |
+
+```json
+{"kind":"put-node","at":"2026-01-05T09:00:00+00:00","caller":{"agent":"alice","tenant":"default","workspace":"default"},"node":{"id":"place:harbour","entityType":"Place","category":"Environmental"},"contribution":{"id":"c-1","contributor":"alice","knowledge":"place:harbour","sourceMessage":"The harbour opens at six.","consent":true,"permittedUses":["answer-questions"],"approval":"Pending","at":"2026-01-05T09:00:00+00:00"}}
+{"kind":"contribution","at":"2026-01-05T10:00:00+00:00","caller":{"agent":"bob","tenant":"default","workspace":"default"},"contribution":{"id":"c-1","contributor":"alice","knowledge":"place:harbour","sourceMessage":"The harbour opens at six.","consent":true,"permittedUses":["answer-questions"],"approval":"Approved","reviewedBy":"bob","at":"2026-01-05T09:00:00+00:00"}}
+```
+
+A write that comes with a contribution is one line, so a crash cannot keep the knowledge without the terms it was given
+on, or the other way round. A `contribution` line always carries the whole contribution in its new state.
+
+Only writes the policy admitted are journaled; a refused write leaves the file untouched. Free text is redacted before
+it is written, so the journal holds what the store holds and never a secret the store would have scrubbed. Each line is
+flushed to disk before the write returns.
+
+## Replay on open
+
+Opening a `DurableGraphStore` reads the journal from the top and applies every line to a fresh in-memory store, as the
+caller and at the moment recorded on it, so revisions, contradictions, tombstones and the audit come back as they were.
+Contributions are keyed by `id`, and a later line replaces an earlier one, so a contribution reviewed three times is one
+contribution in its latest state.
+
+- **Idempotent.** Replay reads the file and does not write it, so opening one journal any number of times gives the
+  same graph and the same contributions, none of them twice. Recording a contribution under an id the store already
+  holds is refused.
+- **A torn tail is repaired.** A last line without its newline is what a crash in the middle of an append leaves. If it
+  parses it is kept and finished with a newline; if not, it is cut off. This is the only time opening writes the file.
+- **Anything else that does not replay is an error.** A line that is not JSON, names an unknown kind, or is refused on
+  replay (because the store was opened with a different schema or policy than the one that wrote it) throws
+  `InvalidDataException` with the file and line number. A journal that replays to a different graph than the one that
+  wrote it has lost knowledge, and saying so is better than carrying on.
+
+## Limits
+
+- The journal is append-only and never compacted. A deletion is a tombstone in memory and a `delete` line on disk; the
+  earlier lines that held the content stay in the file. Where a deletion has to remove the bytes, the file has to be
+  rewritten, which this store does not do.
+- One store owns a journal at a time. Writes within a store are serialized, but nothing coordinates two stores, or two
+  processes, appending to the same file.
+- Authentication and access control for the file itself are out of scope: whoever can read the file can read the graph.
+  The access policy governs sessions, not the disk.
+
+## Test data is fictional
+
+Every name, message, media reference and journal line in the tests and in this document is invented. A durable store
+is exactly where real data would end up by accident, so the rule is the repository's (R-PUBLIC1, R-CUST1): no real
+person, customer, message or secret goes into a fixture, a test journal or a demo — use invented names and
+`SecretCanary` for secrets.

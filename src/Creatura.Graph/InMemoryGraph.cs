@@ -632,14 +632,14 @@ public sealed class InMemoryGraphStore : IGraphStore
         else if (_edges.TryGetValue(id, out var edge)) _edges[id] = edge with { Warrant = warrant };
     }
 
-    private static GraphNode Clean(GraphNode node) => node with
+    internal static GraphNode Clean(GraphNode node) => node with
     {
         Summary = GraphRedaction.Summary(node.Summary),
         Attributes = GraphRedaction.Attributes(node.Attributes),
         Warrant = Clean(node.Warrant),
     };
 
-    private static GraphEdge Clean(GraphEdge edge) => edge with
+    internal static GraphEdge Clean(GraphEdge edge) => edge with
     {
         Summary = GraphRedaction.Summary(edge.Summary),
         Attributes = GraphRedaction.Attributes(edge.Attributes),
