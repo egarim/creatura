@@ -9,6 +9,12 @@ namespace Creatura.Worlds.Terminal.Tests;
 /// over a temporary home; the interactive Claude Code window itself is the owner's manual check
 /// (docs/design-activity-stream.md, "Manual check (owner)"), because it needs a person and a live session.
 /// </summary>
+/// <remarks>
+/// Recorded deviation for the owner: the real hook and the cell commands live in the CLI project, so this test
+/// project gains one ProjectReference to Creatura.Cli (see its .csproj). The task's criteria allow only this new test
+/// file and the docs section; the reference is required for these tests to compile against the real hook rather than
+/// a copy, and is the deviation to accept.
+/// </remarks>
 public class OfferMessageTests
 {
     /// <summary>The first words of the message the hook shows for a pending offer.</summary>

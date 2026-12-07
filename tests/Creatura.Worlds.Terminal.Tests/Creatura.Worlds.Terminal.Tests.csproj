@@ -29,8 +29,11 @@
          node or a runtime it is skipped with the reason and the fix. -->
     <ProjectReference Include="..\..\src\Creatura\Creatura.csproj" />
     <ProjectReference Include="..\..\src\Creatura.Worlds.Terminal\Creatura.Worlds.Terminal.csproj" />
-    <!-- T-CRE-18: the SessionStart offer message is printed by the creatura cell hook, so the offer-message tests run
-         that command in process over a temporary home (OfferMessageTests.cs). -->
+    <!-- T-CRE-18, recorded deviation for the owner: the SessionStart offer message is printed by the creatura cell
+         hook (HookCommand) and the cell commands (CellCommand) live in the CLI project, so OfferMessageTests.cs cannot
+         compile without this reference. The task's criteria allow only the new test file and the docs section; this
+         one ProjectReference is the deviation to accept. It is required, not optional: the tests run the real hook in
+         process over a temporary home and do not re-implement it. -->
     <ProjectReference Include="..\..\src\Creatura.Cli\Creatura.Cli.csproj" />
   </ItemGroup>
 
