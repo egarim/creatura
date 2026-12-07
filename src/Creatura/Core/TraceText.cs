@@ -81,8 +81,20 @@ public static class TraceText
         RefusalReason.NotAvailable => "not available to this agent",
         RefusalReason.NotVisible => "not visible",
         RefusalReason.ReleaseNotEarned => "a release action this agent has not earned yet",
+        RefusalReason.NotGranted => "not granted by this agent's charter",
         _ => reason.ToString(),
     };
+
+    /// <summary>The charter a row was written under: "charter {id} v{version}".</summary>
+    public static string Charter(AgentCharter charter) => $"charter {charter.Id} v{charter.Version}";
+
+    /// <summary>A detail with the charter appended as " [charter {id} v{version}]"; the detail unchanged when there is no charter.</summary>
+    public static string WithCharter(string detail, AgentCharter? charter) =>
+        charter is null ? detail : $"{detail} [{Charter(charter)}]";
+
+    /// <summary>One trace row on one line, as a reader sees it: "{tick} {level}/{setPoint} {kind} {action}: {detail}".</summary>
+    public static string Row(TraceEvent row) =>
+        string.Create(TraceText.Culture, $"{row.Tick} {row.Level}/{row.SetPoint} {row.Kind} {row.Action}: {row.Detail}");
 
     /// <summary>The Bach agent's "deploy blocked" detail.</summary>
     public static string StageForbidsRelease(Stage stage, double recentAccuracy) =>

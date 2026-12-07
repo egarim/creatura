@@ -77,4 +77,7 @@ public enum RefusalReason
 
     /// <summary>A release the stage interlock refused.</summary>
     ReleaseNotEarned,
+
+    /// <summary>The agent's charter does not grant the tool (<see cref="AgentCharter.GrantedTools"/>).</summary>
+    NotGranted,
 }
