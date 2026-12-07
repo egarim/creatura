@@ -10,17 +10,24 @@ A charter is read from a JSON object with camelCase property names.
 
 | JSON field     | Property       | Type            | Meaning |
 |----------------|----------------|-----------------|---------|
-| `id`           | `Id`           | string, required | The agent's stable name. Must not be empty. |
+| `id`           | `Id`           | string, required | The agent's stable name: 1 to 64 ASCII letters, digits, `.`, `_` or `-`. It is written into trace rows as it is, so nothing else is allowed. |
 | `version`      | `Version`      | integer ≥ 1, required | The version of this definition. Content under a version never changes (see below). |
 | `purpose`      | `Purpose`      | string          | What the agent is for, in one sentence. |
 | `does`         | `Does`         | list of strings | What the agent does, in words. |
 | `neverDoes`    | `NeverDoes`    | list of strings | What the agent never does, in words or as tool ids. A charter that lists the same entry in `grantedTools` and `neverDoes` is refused when it is read. |
 | `grantedTools` | `GrantedTools` | list of tool ids | The only tools the agent may see and call. Every other tool is not granted. |
-| `budget`       | `Budget`       | integer         | The attempts the definition allows a round. Declared and hashed; the layer's own budget rules are unchanged. |
+| `budget`       | `Budget`       | integer ≥ 0     | The attempts the definition allows a round. Declared and hashed; the layer's own budget rules are unchanged. |
 | `quality`      | `Quality`      | string          | The quality bar the agent's work is held to. Declared and hashed. |
 
-Missing optional fields read as empty (`""`, `[]`, `0`). A list that is not a list of strings, a missing id, or a
-missing or non-positive version is refused with `AgentCharterException`.
+Missing optional fields read as empty (`""`, `[]`, `0`). A list that is not a list of strings, a missing or unsafe
+id, a missing or non-positive version, or a budget that is present but not a whole number from 0 to 2147483647 (a
+string such as `"4"`, a fraction, a negative or out-of-range number) is refused with `AgentCharterException`.
+
+The same rules hold for a charter built in code (`new AgentCharter { ... }`): `AgentCharter.Validate()` checks the
+id, the version, the budget and the grant/never-does overlap, and `Parse`, `AgentCharterRegistry.Add` and the
+`ControlLayer` constructor all call it, so no charter the layer uses skips them. The lists are copied when the
+charter is built, so changing the array or list it was built from does not change the charter, its grants or its
+hash.
 
 ## Content hash
 

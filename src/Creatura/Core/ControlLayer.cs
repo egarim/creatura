@@ -121,7 +121,7 @@ public sealed class ControlLayer
         _frame = frame ?? HostFrame.Instance;
         _trace = trace ?? [];
         _notes = notes ?? [];
-        Charter = charter;
+        Charter = charter?.Validate();
         Self = self;
         Ledger = ledger ?? self;
         Predictions = predictions ?? new PredictionTracker();
@@ -141,7 +141,8 @@ public sealed class ControlLayer
 
     /// <summary>
     /// The agent's definition, when it has one: only its granted tools are offered and admitted, and every row the
-    /// layer records carries its id and version. Null keeps the layer's rows exactly as they were.
+    /// layer records carries its id and version. Null keeps the layer's rows exactly as they were. A charter that
+    /// breaks a charter rule (see <see cref="AgentCharter.Validate"/>) is refused when the layer is built.
     /// </summary>
     public AgentCharter? Charter { get; }
 

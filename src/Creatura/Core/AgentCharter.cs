@@ -13,18 +13,27 @@ namespace Creatura;
 /// </summary>
 public sealed record AgentCharter
 {
+    /// <summary>The longest id a charter may carry.</summary>
+    public const int MaxIdLength = 64;
+
+    // The lists are copied in on init, so a caller's array or list cannot change a charter after it is built.
+    private readonly string[] _does = [];
+    private readonly string[] _neverDoes = [];
+    private readonly string[] _grantedTools = [];
+
+    /// <summary>Letters, digits, '.', '_' and '-', at most <see cref="MaxIdLength"/> characters: it is written into trace rows as it is.</summary>
     public required string Id { get; init; }
 
     public required int Version { get; init; }
 
     public string Purpose { get; init; } = "";
 
-    public IReadOnlyList<string> Does { get; init; } = [];
+    public IReadOnlyList<string> Does { get => _does; init => _does = Copy(value); }
 
-    public IReadOnlyList<string> NeverDoes { get; init; } = [];
+    public IReadOnlyList<string> NeverDoes { get => _neverDoes; init => _neverDoes = Copy(value); }
 
     /// <summary>Tool ids this agent may see and call. Everything else is not granted.</summary>
-    public IReadOnlyList<string> GrantedTools { get; init; } = [];
+    public IReadOnlyList<string> GrantedTools { get => _grantedTools; init => _grantedTools = Copy(value); }
 
     /// <summary>The attempts the definition allows a round. Declared and hashed; the layer's budget rules are unchanged.</summary>
     public int Budget { get; init; }
@@ -32,7 +41,27 @@ public sealed record AgentCharter
     /// <summary>The quality bar the agent's work is held to, in words. Declared and hashed.</summary>
     public string Quality { get; init; } = "";
 
-    public bool Grants(string toolId) => GrantedTools.Contains(toolId, StringComparer.Ordinal);
+    public bool Grants(string toolId) => _grantedTools.Contains(toolId, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Check the rules every charter the layer uses must keep, however it was built: a safe id, a version of 1 or
+    /// more, a budget of 0 or more, and no tool both granted and never done. Throws <see cref="AgentCharterException"/>.
+    /// </summary>
+    public AgentCharter Validate()
+    {
+        if (!IsSafeId(Id))
+            throw new AgentCharterException(
+                $"charter id must be 1 to {MaxIdLength} letters, digits, '.', '_' or '-'");
+        if (Version < 1) throw new AgentCharterException($"charter {Id} needs a version of 1 or more");
+        if (Budget < 0) throw new AgentCharterException($"charter {Id} v{Version} needs a budget of 0 or more");
+        var both = _grantedTools.Intersect(_neverDoes, StringComparer.Ordinal).ToList();
+        if (both.Count > 0) throw new AgentCharterException($"charter {Id} v{Version} both grants and never does: {string.Join(", ", both)}");
+        return this;
+    }
+
+    /// <summary>True for an id of 1 to <see cref="MaxIdLength"/> ASCII letters, digits, '.', '_' or '-'.</summary>
+    public static bool IsSafeId(string? id) =>
+        !string.IsNullOrEmpty(id) && id.Length <= MaxIdLength && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
     /// <summary>
     /// The canonical form: compact UTF-8 JSON with the properties in the order id, version, purpose, does, neverDoes,
@@ -80,11 +109,17 @@ public sealed record AgentCharter
             if (root.ValueKind != JsonValueKind.Object) throw new AgentCharterException("charter must be a JSON object");
 
             var id = String(root, "id");
-            if (string.IsNullOrWhiteSpace(id)) throw new AgentCharterException("charter needs an id");
+            if (!IsSafeId(id))
+                throw new AgentCharterException($"charter id must be 1 to {MaxIdLength} letters, digits, '.', '_' or '-'");
             if (!root.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var version) || version < 1)
                 throw new AgentCharterException($"charter {id} needs a version of 1 or more");
 
-            var charter = new AgentCharter
+            var budget = 0;
+            if (root.TryGetProperty("budget", out var b)
+                && (b.ValueKind != JsonValueKind.Number || !b.TryGetInt32(out budget) || budget < 0))
+                throw new AgentCharterException($"charter {id} v{version} budget must be a whole number from 0 to {int.MaxValue}");
+
+            return new AgentCharter
             {
                 Id = id,
                 Version = version,
@@ -92,15 +127,14 @@ public sealed record AgentCharter
                 Does = List(root, "does"),
                 NeverDoes = List(root, "neverDoes"),
                 GrantedTools = List(root, "grantedTools"),
-                Budget = root.TryGetProperty("budget", out var b) && b.ValueKind == JsonValueKind.Number && b.TryGetInt32(out var budget) ? budget : 0,
+                Budget = budget,
                 Quality = String(root, "quality"),
-            };
-
-            var both = charter.GrantedTools.Intersect(charter.NeverDoes, StringComparer.Ordinal).ToList();
-            if (both.Count > 0) throw new AgentCharterException($"charter {id} v{version} both grants and never does: {string.Join(", ", both)}");
-            return charter;
+            }.Validate();
         }
     }
+
+    private static string[] Copy(IReadOnlyList<string>? items) =>
+        items is null ? [] : items.Select(i => i ?? throw new AgentCharterException("charter lists cannot hold null")).ToArray();
 
     private static void WriteList(Utf8JsonWriter w, string name, IReadOnlyList<string> items)
     {
@@ -141,8 +175,11 @@ public sealed class AgentCharterRegistry
     /// <summary>Parse and register a charter. Throws <see cref="AgentCharterException"/> when the version is already held with other content.</summary>
     public AgentCharter Load(string json) => Add(AgentCharter.Parse(json));
 
+    /// <summary>Register a charter. Throws <see cref="AgentCharterException"/> when it breaks a charter rule or its version is already held with other content.</summary>
     public AgentCharter Add(AgentCharter charter)
     {
+        ArgumentNullException.ThrowIfNull(charter);
+        charter.Validate();
         var key = (charter.Id, charter.Version);
         if (_charters.TryGetValue(key, out var held))
         {

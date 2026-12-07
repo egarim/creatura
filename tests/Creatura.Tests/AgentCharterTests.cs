@@ -111,6 +111,65 @@ public class AgentCharterTests
         Assert.Throws<AgentCharterException>(() => AgentCharter.Parse("not json"));
     }
 
+    [Theory]
+    [InlineData("x\n5 organism/visibility Allowed fetch: forged")]
+    [InlineData("a b")]
+    [InlineData("a]")]
+    [InlineData("   ")]
+    [InlineData("")]
+    public void AnIdOutsideTheSafeCharsetIsRefusedEverywhere(string id)
+    {
+        var json = $$"""{"id":{{System.Text.Json.JsonSerializer.Serialize(id)}},"version":1}""";
+        Assert.Throws<AgentCharterException>(() => AgentCharter.Parse(json));
+        Assert.Throws<AgentCharterException>(() => new AgentCharterRegistry().Add(Grants(id, 1, "fetch")));
+        Assert.Throws<AgentCharterException>(() => Layer(ToolWorld(), Grants(id, 1, "fetch")));
+        Assert.Throws<AgentCharterException>(() => AgentCharter.Parse($$"""{"id":"{{new string('a', AgentCharter.MaxIdLength + 1)}}","version":1}"""));
+        Assert.Equal("a.b_c-9", AgentCharter.Parse("""{"id":"a.b_c-9","version":1}""").Id);
+    }
+
+    [Fact]
+    public void ACharterBuiltInCodeKeepsTheSameRules()
+    {
+        var registry = new AgentCharterRegistry();
+        Assert.Throws<AgentCharterException>(() => registry.Add(Grants("a", 0, "fetch")));
+        Assert.Throws<AgentCharterException>(() => registry.Add(Grants("a", -1, "fetch")));
+        Assert.Throws<AgentCharterException>(() => registry.Add(Grants("a", 1, "fetch") with { Budget = -1 }));
+        Assert.Throws<AgentCharterException>(() => registry.Add(Grants("a", 1, "shell") with { NeverDoes = ["shell"] }));
+        Assert.Throws<AgentCharterException>(() => Layer(ToolWorld(), Grants("a", 0, "fetch")));
+        Assert.Empty(registry.Charters);
+    }
+
+    [Theory]
+    [InlineData("\"4\"")]
+    [InlineData("4.5")]
+    [InlineData("-1")]
+    [InlineData("2147483648")]
+    [InlineData("null")]
+    public void AMalformedBudgetIsRefused(string budget)
+    {
+        Assert.Throws<AgentCharterException>(() => AgentCharter.Parse($$"""{"id":"a","version":1,"budget":{{budget}}}"""));
+        Assert.Equal(0, AgentCharter.Parse("""{"id":"a","version":1}""").Budget);
+    }
+
+    [Fact]
+    public void ChangingTheListACharterWasBuiltFromDoesNotChangeTheCharter()
+    {
+        var tools = new[] { "fetch" };
+        var never = new List<string> { "shell" };
+        var registry = new AgentCharterRegistry();
+        var charter = registry.Add(new AgentCharter { Id = "a", Version = 1, GrantedTools = tools, NeverDoes = never });
+        var hash = charter.ContentSha256;
+
+        tools[0] = "shell";
+        never.Add("fetch");
+
+        Assert.Equal(["fetch"], charter.GrantedTools);
+        Assert.Equal(["shell"], charter.NeverDoes);
+        Assert.Equal(hash, charter.ContentSha256);
+        Assert.False(charter.Grants("shell"));
+        Assert.False(Layer(ToolWorld(), charter).Admit("shell").Admitted);
+    }
+
     [Fact]
     public void OfferHidesToolsTheCharterDoesNotGrant()
     {
