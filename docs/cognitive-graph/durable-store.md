@@ -103,8 +103,10 @@ A write that adds or revises knowledge always comes with a contribution and is o
 on, or the other way round. A `contribution` line always carries the whole contribution in its new state.
 
 Only writes the policy admitted are journaled; a refused write leaves the file untouched. Free text is redacted before
-it is written, so the journal holds what the store holds and never a secret the store would have scrubbed. Each line is
-flushed to disk before the write returns.
+it is written, so the journal holds what the store holds and never a secret the store would have scrubbed. A `verify`
+whose `verifier` is shaped like a credential, or holds anything redaction would scrub, is refused rather than redacted:
+the verifier is a name the self-verification rule matches on, as an id is. Each line is flushed to disk before the write
+returns.
 
 ## Replay on open
 
@@ -120,6 +122,11 @@ consent, permitted-use and secret checks, name the line's caller as its contribu
 revise that knowledge, and still be `Pending` with no reviewer. A `contribution` line for a contribution already held is a review:
 the caller must be allowed to revise the knowledge and must not be the contributor, `reviewedBy` must be that caller (or
 absent for `Pending`), the approval must change, and nothing but the approval may differ from what is held.
+
+Every line is replayed through the write path, redaction included: node and edge summaries, attributes and evidence,
+`verify` evidence and `delete` reasons are scrubbed exactly as the original write would have scrubbed them, and a
+`verify` line with a secret as its verifier is refused. A secret written into the journal by hand therefore never
+reaches the in-memory graph, its reads or an export.
 
 - **Idempotent.** Replay reads the file and does not write it, so opening one journal any number of times gives the
   same graph and the same contributions, none of them twice. Recording a contribution under an id the store already

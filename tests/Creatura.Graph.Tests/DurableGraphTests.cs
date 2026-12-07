@@ -341,6 +341,58 @@ public sealed class DurableGraphTests : IDisposable
         Assert.False(SecretCanary.AppearsIn(File.ReadAllText(Journal)));
     }
 
+    [Fact]
+    public void ASecretAsTheVerifierIsRefusedAndNeverJournaled()
+    {
+        using (var store = new DurableGraphStore(Journal))
+        {
+            Assert.True(store.Open(Graphs.Alice).Put(Graphs.Node("thing:a"), From("c-1", "alice", "A message.")).Applied);
+            var bob = store.Open(Graphs.Bob);
+            foreach (var (_, secret) in SecretCanary.All)
+            {
+                var verify = bob.Verify("thing:a", "Checked against the gauge.", secret);
+                Assert.Equal(MutationKind.Refused, verify.Kind);
+                Assert.Equal(InMemoryGraphStore.RefusedSecret, verify.Reason);
+            }
+
+            Assert.False(SecretCanary.AppearsIn(string.Join("\n", store.Audit.Select(a => a.ToString()))));
+            Assert.True(bob.Verify("thing:a", "Checked against the gauge.", "bob").Applied);
+        }
+
+        Assert.Equal(2, File.ReadAllLines(Journal).Length);
+        Assert.False(SecretCanary.AppearsIn(File.ReadAllText(Journal)));
+    }
+
+    [Fact]
+    public void ReplayScrubsASecretWrittenIntoTheJournalByHand()
+    {
+        Directory.CreateDirectory(_dir);
+        var node = RiverKeeper.Replace("\"category\":\"Social\"",
+            $"\"category\":\"Social\",\"summary\":{JsonSerializer.Serialize($"key {SecretCanary.ApiKey}")},\"attributes\":{{\"note\":{JsonSerializer.Serialize(SecretCanary.KeyValue)}}}");
+        var verify = $$"""{"kind":"verify","at":"2026-01-05T09:02:00+00:00","caller":{"agent":"bob","tenant":"default","workspace":"default"},"id":"person:river-keeper","evidence":{{JsonSerializer.Serialize($"seen {SecretCanary.Bearer}")}},"verifier":"bob"}""";
+        var delete = $$"""{"kind":"delete","at":"2026-01-05T09:03:00+00:00","caller":{"agent":"alice","tenant":"default","workspace":"default"},"id":"person:river-keeper","reason":{{JsonSerializer.Serialize($"leaked {SecretCanary.GitHubToken}")}}}""";
+        File.WriteAllLines(Journal, [node, verify]);
+
+        using (var store = new DurableGraphStore(Journal))
+        {
+            var replayed = store.Open(Graphs.Alice).Node("person:river-keeper");
+            Assert.NotNull(replayed);
+            Assert.False(SecretCanary.AppearsIn(JsonSerializer.Serialize(replayed, DurableGraphStore.Json)));
+            Assert.False(SecretCanary.AppearsIn(store.Export(Graphs.Alice).ToJson()));
+        }
+
+        File.WriteAllLines(Journal, [node, verify, delete]);
+        using (var store = new DurableGraphStore(Journal))
+        {
+            Assert.Equal(0, store.NodeCount);
+            Assert.False(SecretCanary.AppearsIn(string.Join("\n", store.Audit.Select(a => a.ToString()))));
+        }
+
+        // A verifier is a name, not text to scrub, so a secret in one is refused outright.
+        File.WriteAllLines(Journal, [node, verify.Replace("\"verifier\":\"bob\"", $"\"verifier\":{JsonSerializer.Serialize(SecretCanary.ApiKey)}")]);
+        Assert.Contains($"{Journal}:2", Assert.Throws<InvalidDataException>(() => new DurableGraphStore(Journal)).Message);
+    }
+
     private const string RiverKeeper =
         """{"kind":"put-node","at":"2026-01-05T09:00:00+00:00","caller":{"agent":"alice","tenant":"default","workspace":"default"},"node":{"id":"person:river-keeper","entityType":"Person","category":"Social"},"contribution":{"id":"c-keeper","contributor":"alice","knowledge":"person:river-keeper","sourceMessage":"Alice saw who reads the gauge.","consent":true,"permittedUses":["answer-questions"],"approval":"Pending","at":"2026-01-05T09:00:00+00:00"}}""";
 

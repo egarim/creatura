@@ -174,6 +174,9 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
 
     internal GraphMutation Verify(GraphCaller caller, string id, string evidence, string verifier, DateTimeOffset at)
     {
+        // The verifier is a name the self-verification rule matches on, so it is refused rather than redacted, as an id is.
+        if (GraphRedaction.LooksLikeSecret(verifier) || !string.Equals(GraphRedaction.Text(verifier), verifier,StringComparison.Ordinal))
+            return GraphMutation.Refuse(GraphRedaction.SafeId(id), InMemoryGraphStore.RefusedSecret);
         var clean = GraphRedaction.Evidence(evidence) ?? "";
         lock (_write)
         {
@@ -387,6 +390,7 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
     /// the access policy, consent, source and permitted uses, the knowledge it is to, the caller who must be the
     /// contributor and the contributor who may not review their own; a node or edge line without one is refused as the
     /// write would have been — so a journal edited or written by hand cannot put into the store what the store would have refused.
+    /// Free text is redacted on replay as on the write, so a secret written into the file by hand never reaches the graph.
     /// </summary>
     private void Apply(GraphJournalEntry entry, int number)
     {
@@ -396,12 +400,13 @@ public sealed class DurableGraphStore : IGraphStore, IDisposable
             throw Bad(number, $"is a '{entry.Kind}', which carries no contribution");
         var mutation = entry.Kind switch
         {
-            GraphJournalEntry.PutNode => PutNodeClean(caller, entry.Node ?? throw Bad(number, "has no node"), Fresh(entry.Contribution, number), at),
-            GraphJournalEntry.PutEdge => PutEdgeClean(caller, entry.Edge ?? throw Bad(number, "has no edge"), Fresh(entry.Contribution, number), at),
-            GraphJournalEntry.Verify => _graph.VerifyAs(caller, Need(entry.Id), entry.Evidence ?? "", entry.Verifier ?? "", at),
+            // Through the write path, redaction included, so a secret written into the file by hand is scrubbed or refused as it would have been.
+            GraphJournalEntry.PutNode => PutNode(caller, entry.Node ?? throw Bad(number, "has no node"), Fresh(entry.Contribution, number), at),
+            GraphJournalEntry.PutEdge => PutEdge(caller, entry.Edge ?? throw Bad(number, "has no edge"), Fresh(entry.Contribution, number), at),
+            GraphJournalEntry.Verify => Verify(caller, Need(entry.Id), entry.Evidence ?? "", entry.Verifier ?? "", at),
             GraphJournalEntry.Outcome => _graph.RecordOutcomeAs(caller, Need(entry.Id), entry.Held ?? throw Bad(number, "has no outcome"), at),
             GraphJournalEntry.Supersede => _graph.SupersedeAs(caller, Need(entry.Id), Need(entry.ById), at),
-            GraphJournalEntry.Delete => _graph.DeleteAs(caller, Need(entry.Id), entry.Reason ?? "", at),
+            GraphJournalEntry.Delete => Delete(caller, Need(entry.Id), entry.Reason ?? "", at),
             GraphJournalEntry.Contribute => ReplayContribution(caller, entry.Contribution ?? throw Bad(number, "is a contribution line with no contribution"), at, number),
             _ => throw Bad(number, $"is a '{entry.Kind}', which this store does not know"),
         };
