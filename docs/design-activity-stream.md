@@ -235,6 +235,18 @@ commits on main today and name the newest one"): claim `#267`, then "turn 1: Bas
 after 1 turn". Not yet seen: the message in the interactive
 Claude Code window; the headless run shows only that Claude Code receives it and the model does not.
 
+### Manual check (owner)
+
+The automated tests run the hook and the cell commands headless; the message in a live interactive window needs a
+person (issue #3), so the owner checks it once:
+
+1. Open an interactive Claude Code window for the vessel.
+2. See the offer line when the session starts.
+3. Send a first message naming the offer (`offer of-…`).
+4. Check that the claim's stream entry cites the offer.
+
+Date and result:
+
 Found on 2026-10-30: the owner's `hook.log` held 25 events dropped because the home's lock stayed held past the hook's
 500 ms wait (12 PostToolUse, 7 SessionEnd, 6 UserPromptSubmit). A dropped SessionEnd loses the HandOff, and a dropped
 first prompt loses the claim. The holders are the other writers of the same home: parallel tool calls in one session,
