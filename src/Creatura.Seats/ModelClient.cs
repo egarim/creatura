@@ -27,6 +27,22 @@ public sealed class ModelClient
     /// <summary>The pause before the one retry. A second by default; a test sets zero.</summary>
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// The run's ceiling, quoted from the endpoint's prices before every call. Null is no limit; a call that would cross
+    /// either the USD or the token limit is refused before the transport sees it, and is not retried.
+    /// </summary>
+    public RunLimit? Limit { get; init; }
+
+    /// <summary>What this client's calls have spent, one run's totals; a fresh, empty meter unless a caller shares one.</summary>
+    public RunMeter Meter { get; init; } = new();
+
+    /// <summary>
+    /// Where an owner stop is read from before every call: a directory holding <c>stop.json</c>, or the file itself.
+    /// Null means no stop is checked. The file is read on every call, so a stop written after this client was built
+    /// refuses the next call.
+    /// </summary>
+    public string? StopPath { get; init; }
+
     public IReadOnlyCollection<Provider> Providers => _transports.Keys.ToList();
 
     public IModelTransport TransportFor(Provider provider) =>
@@ -43,6 +59,10 @@ public sealed class ModelClient
         int maxTokens,
         CancellationToken cancellationToken = default)
     {
+        // Quote and check before anything is sent: a stop or a limit crossed is a refusal with no request and no retry.
+        var promptEstimate = RunMeter.EstimatePromptTokens(messages);
+        if (Refusal(endpoint, promptEstimate, maxTokens) is { } refused) return refused;
+
         var transport = TransportFor(endpoint.Provider);
         var key = _keys(endpoint);
         if (endpoint.KeyEnv is not null && key is null) return ModelReply.Failure(0, 0, $"no key in {endpoint.KeyEnv}");
@@ -65,11 +85,64 @@ public sealed class ModelClient
                 last = ModelReply.Failure(sw.Elapsed.TotalSeconds, 0, $"{exception.GetType().Name}: {Secrets.Scrub(exception.Message)}");
             }
 
+            RecordUsage(endpoint, last, promptEstimate, maxTokens);
             if (!last.Failed || !Retryable(last.HttpStatus)) return last;
             if (attempt == 0 && RetryDelay > TimeSpan.Zero) await Task.Delay(RetryDelay, cancellationToken).ConfigureAwait(false);
         }
 
         return last!;
+    }
+
+    /// <summary>The refusal for this call, or null when it may be sent: an owner stop, an unpriced endpoint under a USD limit, or a limit the quote would cross.</summary>
+    private ModelReply? Refusal(ModelEndpoint endpoint, long promptEstimate, int maxTokens)
+    {
+        if (StopPath is not null)
+        {
+            OwnerStop? stop;
+            try
+            {
+                stop = OwnerStop.Read(StopPath);
+            }
+            catch (Exception exception)
+            {
+                return ModelReply.Failure(0, 0, FormattableString.Invariant($"owner stop at {StopPath} could not be read: {exception.GetType().Name}: {Secrets.Scrub(exception.Message)}"));
+            }
+
+            if (stop is not null)
+                return ModelReply.Failure(0, 0, FormattableString.Invariant($"run stopped by owner '{stop.Owner}' at {stop.Timestamp:O}: {stop.Reason}"));
+        }
+
+        if (Limit is not { } limit) return null;
+
+        var quote = endpoint.Cost(promptEstimate, maxTokens);
+        if (limit.MaxUsd is { } maxUsd)
+        {
+            if (quote is null)
+                return ModelReply.Failure(0, 0, $"run limit: {endpoint.Name} has no endpoint price, so a USD limit cannot be quoted");
+            if (Meter.Usd + quote.Value > maxUsd)
+                return ModelReply.Failure(0, 0, FormattableString.Invariant(
+                    $"run limit: {Meter.Usd:0.######} USD spent + {quote.Value:0.######} quoted exceeds {maxUsd:0.######} USD"));
+        }
+
+        if (limit.MaxTokens is { } maxTokensLimit)
+        {
+            var requested = promptEstimate + maxTokens;
+            if (Meter.Tokens + requested > maxTokensLimit)
+                return ModelReply.Failure(0, 0, FormattableString.Invariant(
+                    $"run limit: {Meter.Tokens} tokens used + {requested} requested exceeds {maxTokensLimit} tokens"));
+        }
+
+        return null;
+    }
+
+    /// <summary>Moves the meter by one returned call: the provider's reported tokens and the endpoint's price, or the quote when a successful call reports no tokens.</summary>
+    private void RecordUsage(ModelEndpoint endpoint, ModelReply reply, long promptEstimate, int maxTokens)
+    {
+        if (reply.Failed && reply.PromptTokens is null && reply.CompletionTokens is null) return;
+        var prompt = reply.PromptTokens ?? (reply.Failed ? 0 : promptEstimate);
+        var completion = reply.CompletionTokens ?? (reply.Failed ? 0 : maxTokens);
+        var usd = endpoint.Cost(prompt, completion, reply.CachedTokens ?? 0) ?? 0m;
+        Meter.RecordUsage(usd, prompt + completion);
     }
 
     /// <summary>Kept for callers of the old client; <see cref="Secrets.Scrub"/> is the rule.</summary>
