@@ -625,6 +625,11 @@ public static class UxCommand
         }
     }
 
+    /// <summary>
+    /// The usage-error path: the problem and the pointer to the options, written only to the caller's
+    /// <paramref name="error"/> writer. Nothing here touches <see cref="Console.Out"/> or <see cref="Console.Error"/>,
+    /// so concurrent calls keep their own text and a test can capture the output per call.
+    /// </summary>
     private static int Fail(TextWriter error, string message)
     {
         error.WriteLine(message);
