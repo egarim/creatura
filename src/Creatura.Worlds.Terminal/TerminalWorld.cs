@@ -2,8 +2,33 @@ using Sentiora.Client;
 
 namespace Creatura.Worlds.Terminal;
 
-/// <summary>What the world cannot do without a person: the loop tick it was seen on, and the prompt on the screen.</summary>
-public sealed record TerminalHandoff(int Tick, string Prompt);
+/// <summary>
+/// What the world cannot do without a person: the loop tick it was seen on, the prompt on the screen, and what kind of
+/// person's turn it is (an approval, a usage limit, a sign-in).
+/// </summary>
+public sealed record TerminalHandoff(int Tick, string Prompt, string Reason = "an approval");
+
+/// <summary>Where a turn leaves the task.</summary>
+public enum TerminalTurn
+{
+    /// <summary>Nothing is in the way and the check does not agree yet: the persona may act.</summary>
+    Working,
+
+    /// <summary>The terminal reports an effect still in flight: the turn waits for it and claims nothing.</summary>
+    Pending,
+
+    /// <summary>A person must act (an approval, a usage limit, a sign-in) before the persona can.</summary>
+    Handoff,
+
+    /// <summary>The episode cannot reach done from here: the connection was lost, the session ended, or the effect failed.</summary>
+    Failure,
+
+    /// <summary>The independent check agrees, and nothing above holds the turn back.</summary>
+    Done,
+}
+
+/// <summary>A turn's outcome and, in words, why.</summary>
+public sealed record TerminalTurnOutcome(TerminalTurn Kind, string Detail);
 
 /// <summary>
 /// A terminal application as a Creatura world (docs/design-terminal-worlds.md). The persona gets the rendered screen
@@ -32,6 +57,29 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
     private bool _disposed;
     private int? _exitCode;
     private int _loopTick;
+
+    /// <summary>Screen text that means an account has hit its usage limit: a person's turn, whatever the approval prompts are.</summary>
+    public static readonly IReadOnlyList<string> UsageLimitScreens =
+    [
+        "usage limit",
+        "rate limit",
+        "quota exceeded",
+        "limit reached",
+        "out of credits",
+    ];
+
+    /// <summary>Screen text that means someone must sign in: a person's turn, whatever the approval prompts are.</summary>
+    public static readonly IReadOnlyList<string> SignInScreens =
+    [
+        "sign in",
+        "please log in",
+        "log in to continue",
+        "login required",
+        "not logged in",
+        "authentication required",
+    ];
+
+    private string? _ended;
 
     private TerminalWorld(TerminalTask task, TerminalWorldOptions options, ITerminalDriver driver)
     {
@@ -97,6 +145,28 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
     public string? Failure { get; private set; }
 
     public bool Faulted => Failure is not null;
+
+    /// <summary>Why the session ended from the terminal's side before anyone closed it; null while it has not.</summary>
+    public string? Ended => _ended;
+
+    /// <summary>
+    /// Where the task stands after the last read or action, in barrier order: a lost connection, an ended session or a
+    /// failed effect is a failure, never done; then a person's turn; then an effect still pending; and only then the
+    /// check's done.
+    /// </summary>
+    public TerminalTurnOutcome Outcome
+    {
+        get
+        {
+            if (Failure is { } failure) return new(TerminalTurn.Failure, "the terminal stopped answering: " + failure);
+            if (_ended is { } ended) return new(TerminalTurn.Failure, ended);
+            if (Current.Effect == TerminalEffect.Failed) return new(TerminalTurn.Failure, "the terminal reports the effect failed");
+            if (Handoff is { } handoff) return new(TerminalTurn.Handoff, $"{handoff.Reason} needs a person: the screen shows \"{handoff.Prompt}\"");
+            if (Current.Effect == TerminalEffect.Pending) return new(TerminalTurn.Pending, "the terminal reports the effect is still pending");
+            if (Has(_task.DoneFact)) return new(TerminalTurn.Done, LastCheck.Detail);
+            return new(TerminalTurn.Working, LastCheck.Detail);
+        }
+    }
 
     /// <summary>The last action asked of the world: the tool and what it was handed.</summary>
     public (string Tool, string? Payload)? LastAct { get; private set; }
@@ -166,6 +236,13 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>One turn with no action: the terminal read again, the check asked again, and where that leaves the task.</summary>
+    public async Task<TerminalTurnOutcome> TurnAsync(CancellationToken cancellationToken = default)
+    {
+        await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        return Outcome;
     }
 
     /// <summary>Reads the terminal and asks the task's check: the observation, the facts and the tools for the next tick.</summary>
@@ -326,6 +403,10 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
     {
         if (_task.Check is null)
             return Fail(tool, "the task declares no independent check, so there is nothing that could prove it done");
+        if (Faulted) return Fail(tool, "the terminal stopped answering, so the episode cannot be done: " + Failure);
+        if (_ended is { } ended) return Fail(tool, ended);
+        if (Current.Effect != TerminalEffect.None)
+            return Fail(tool, $"the terminal reports the effect {(Current.Effect == TerminalEffect.Pending ? "is still pending" : "failed")}; nothing is committed");
         await CheckAsync(cancellationToken).ConfigureAwait(false);
         RebuildFacts();
         if (!LastCheck.Done) return Fail(tool, $"the check does not agree: {LastCheck.Detail}");
@@ -336,6 +417,8 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
     {
         Current = observation.Cut(_options.MaxText);
         if (observation.ExitCode is int code) _exitCode = code;
+        if (observation.State == "released" && !_closed)
+            _ended ??= "the session ended before the task was done: the terminal released it and this world did not close it";
         if (observation.State == "released") _closed = true;
         await CheckAsync(cancellationToken).ConfigureAwait(false);
         RebuildFacts();
@@ -376,7 +459,7 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
         if (Faulted)
         {
             // The runtime stopped answering: the session's state, revision and geometry can no longer be proved, so
-            // the registry keeps only an exit code that was observed before the failure (and the check, below).
+            // the registry keeps only an exit code that was observed before the failure.
             if (_exitCode is int ended) _facts.Add(TerminalFacts.Exited(ended));
         }
         else if (_closed)
@@ -394,7 +477,9 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
             if (observation.ExitCode is int code) _facts.Add(TerminalFacts.Exited(code));
         }
 
-        if (LastCheck.Done) _facts.Add(_task.DoneFact);
+        // A lost connection, an ended session or an effect the terminal reports as pending or failed holds done back,
+        // whatever the check says: the check may be reading a state the episode never finished.
+        if (LastCheck.Done && !Faulted && _ended is null && Current.Effect == TerminalEffect.None) _facts.Add(_task.DoneFact);
     }
 
     private async Task SettleAsync(long afterRevision, CancellationToken cancellationToken)
@@ -496,6 +581,7 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
         if (recycled)
         {
             _closed = false;
+            _ended = null;
             _exitCode = null;
             Failure = null;
             try
@@ -535,9 +621,13 @@ public sealed class TerminalWorld : ITickedWorld, IAsyncDisposable
     }
 
     private TerminalHandoff? PromptOnScreen(TerminalObservation observation) =>
-        _options.ApprovalPrompts.FirstOrDefault(prompt => observation.Screen.Contains(prompt, StringComparison.OrdinalIgnoreCase)) is { } found
-            ? new TerminalHandoff(_loopTick, found)
-            : null;
+        Shown(observation, _options.ApprovalPrompts) is { } approval ? new TerminalHandoff(_loopTick, approval)
+        : Shown(observation, UsageLimitScreens) is { } limit ? new TerminalHandoff(_loopTick, limit, "a usage limit")
+        : Shown(observation, SignInScreens) is { } signIn ? new TerminalHandoff(_loopTick, signIn, "a sign-in")
+        : null;
+
+    private static string? Shown(TerminalObservation observation, IReadOnlyList<string> prompts) =>
+        prompts.FirstOrDefault(prompt => observation.Screen.Contains(prompt, StringComparison.OrdinalIgnoreCase));
 
     private static ActionOutcome Fail(Tool tool, string why) => new(tool.Id, false, [], why);
 

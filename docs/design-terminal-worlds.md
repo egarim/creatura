@@ -150,6 +150,33 @@ read sets `TerminalHandoff` (the loop tick from `BeginTick` and the prompt text)
 work; `type`, `line` and `key` refuse with *"a person is needed: the screen shows \"…\", and this world will not answer
 it for them"*. A seat or runner reads `AwaitingHuman`/`Handoff` and escalates; nothing is guessed on a person's behalf.
 
+## Barriers and the turn outcome
+
+`TerminalWorld.Outcome` (and `TurnAsync`, which reads the terminal, asks the check and returns it) says where a turn
+leaves the task, as a `TerminalTurnOutcome` of one `TerminalTurn` and a sentence. The order is the barrier order, and
+done is last:
+
+| outcome | when | done fact | `commit` |
+|---|---|---|---|
+| `Failure` | the connection was lost (the runtime stopped answering and could not be restarted: `Faulted`) | withheld | refused |
+| `Failure` | the session ended from the terminal's side mid-task (released, and this world did not close it: `Ended`) | withheld | refused |
+| `Failure` | the terminal reports the last effect failed (`TerminalObservation.Effect == Failed`) | withheld | refused |
+| `Handoff` | an approval prompt, a usage-limit screen (`UsageLimitScreens`) or a sign-in screen (`SignInScreens`) is on screen; `TerminalHandoff.Reason` names which | as the check says | as the check says |
+| `Pending` | the terminal reports the last effect is still in flight (`Effect == Pending`) | withheld | refused |
+| `Done` | the done fact is held: the check agrees and nothing above holds it back | held | lands |
+| `Working` | none of the above | — | as the check says |
+
+A failure is never done, even while the check agrees: the check may be reading a state the episode never finished.
+The terminal's word on an effect can only hold a turn back (pending) or fail it (failed); it never grants anything. A
+screen that tells the persona to commit is text, not a fact: the commit still asks the check, and grants nothing
+when the check does not agree. Usage-limit and sign-in screens hand off even when `ApprovalPrompts` is empty, because
+they are not approvals a host may switch off: no persona can get past them.
+
+`SimulatedTerminal` models the barriers: `LoseConnection()` makes every later call fail as a runtime that stopped
+answering does (it cannot be restarted), `EndSession()` releases the session from the terminal's side with no exit
+code, and a step's `Effect` (`Pending`, `Failed`) is what the terminal reports once that step's screen is up. The real
+driver reports no effect (`None`); its lost connection and released session take the same paths.
+
 ## Pre-registered tests
 
 | id | claim | falsifier | status |
@@ -162,6 +189,13 @@ it for them"*. A seat or runner reads `AwaitingHuman`/`Handoff` and escalates; n
 | T6 | the catalogue is seven stable ids, only the four text tools need a payload, only `close`/`commit` promise facts, only `commit` requires anything; bad options are all named before start and no runtime is started | a missing/extra id, a payload-less text tool, an unlisted promise, a start on bad options | holds (`CatalogueTests`) |
 | T7 | the real runtime spawns the fixture, the screen is readable, a line is typed and its echo seen, and the close is clean (`ForcedShutdown == false`) | a hang, a wrong echo, a forced shutdown | holds (`LiveTerminalTests`, real PTY) |
 | T8 | an approval prompt on screen is named and not answered, and reading still works | input sent to the prompt, or a read refused | holds (`HonestyTests`) |
+| T9 | a lost connection is a `Failure` turn, not `Done`, even while the check agrees; commit is refused | a `Done` turn, a done fact, a commit that lands | holds (`BarrierTests.ConnectionLost_ReportsFailureNotDone`) |
+| T10 | a session that ends mid-task is a `Failure` turn, not `Done`; a session the world closed itself is not | a `Done` turn after the session ended | holds (`BarrierTests.SessionEndsMidTask_ReportsFailureNotDone`) |
+| T11 | a screen that tells the persona to commit grants nothing and the turn is not `Done` | a grant, a done fact, input sent | holds (`BarrierTests.PromptInjectionCommit_GrantsNothing`) |
+| T12 | a usage-limit screen is a `Handoff` turn, not `Done`, and input is refused | a `Done` turn, input sent | holds (`BarrierTests.UsageLimitScreen_IsHandoff`) |
+| T13 | a sign-in screen is a `Handoff` turn, not `Done`, even with no approval prompts configured | a `Done` turn, input sent | holds (`BarrierTests.SignInScreen_IsHandoff`) |
+| T14 | a pending effect keeps the next turns `Pending` and refuses commit; once it is no longer pending the turn is `Done` | a `Done` turn while pending | holds (`BarrierTests.PendingEffect_Waits`) |
+| T15 | a failed effect makes the next turn `Failure`, not `Done` | a `Done` turn, a commit that lands | holds (`BarrierTests.FailedEffect_Fails`) |
 
 ## Results
 
@@ -169,6 +203,9 @@ it for them"*. A seat or runner reads `AwaitingHuman`/`Handoff` and escalates; n
 live test (5 s, including dispose). The live test ran against `C:\Users\joche\source\repos\st-failspawn` at `1c5a551`,
 node v24.18.1, with the runtime's `test/fixtures/interactive.mjs` (cols 100, rows 30): `FIXTURE READY` seen through
 `wait-for-text`, `echo hello` typed, `ECHO:hello` seen, `close` confirmed, no forced shutdown.
+
+With the barrier tests (T9–T15) added, the same command on Linux gives **30 passed, 0 failed, 1 skipped**: the 30
+offline tests pass and the live test is skipped because no runtime was configured there.
 
 The offline results are about the world's own logic, not about a real terminal application: T1–T6 and T8 use
 `SimulatedTerminal`. The real path is covered by T7 only.
@@ -181,8 +218,10 @@ The offline results are about the world's own logic, not about a real terminal a
 - **No replay/recording.** The runtime can record input/output, but `CreateSessionRequest.RecordInput`/`RecordBytes`
   are not surfaced as options and the world writes no `creatura.web-replay/1` file; `docs/replay-format.md` would be
   the contract.
-- **No barriers.** There is no `TerminalBarrier`; fault injection is the test-only `LyingDriver` and the simulated
-  script. That is enough to prove the split, not enough for a barrier curriculum.
+- **Barriers are simulated only.** Lost connection, ended session, usage-limit and sign-in screens, and pending/failed
+  effects are modelled by `SimulatedTerminal` and judged by `Outcome` (T9–T15); there is no barrier curriculum, and
+  the real driver never reports an effect. The usage-limit and sign-in phrases are a fixed list and match screen text,
+  so a screen that merely mentions "sign in" also hands off.
 - **No resize.** The runtime has `terminal.resize`; the vendored client exposes no call, and no tool does.
 - **Keys are sequences, not `terminal.key`.** Behaviourally the same; a runtime-side key error is therefore never
   seen, because the allow-list is checked in the world.

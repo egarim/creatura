@@ -21,6 +21,9 @@ public enum SimulatedInput
 /// </summary>
 public sealed record SimulatedStep(SimulatedInput Kind, string? Input, string Screen, int DelayMs = 0, int? ExitCode = null)
 {
+    /// <summary>What the terminal reports of the effect once this step's screen is up: pending, failed, or nothing.</summary>
+    public TerminalEffect Effect { get; init; }
+
     public static SimulatedStep Line(string line, string screen, int delayMs = 0, int? exitCode = null) =>
         new(SimulatedInput.Line, line, screen, delayMs, exitCode);
 
@@ -59,6 +62,8 @@ public sealed class SimulatedTerminal : ITerminalDriver
     private long _revision;
     private int? _exitCode;
     private bool _closed;
+    private bool _connectionLost;
+    private TerminalEffect _effect;
 
     public SimulatedTerminal(
         IReadOnlyList<SimulatedStep> script,
@@ -117,11 +122,35 @@ public sealed class SimulatedTerminal : ITerminalDriver
 
     public bool ForcedShutdown => false;
 
+    /// <summary>
+    /// The connection to the terminal drops: from now on every call fails the way a runtime that stopped answering
+    /// does, and this driver cannot restart it.
+    /// </summary>
+    public void LoseConnection()
+    {
+        lock (_gate) _connectionLost = true;
+    }
+
+    /// <summary>
+    /// The session ends from the terminal's side, mid-task: it is released though nobody closed it, and the child left
+    /// no exit code. Reads still answer, and say so; input is refused.
+    /// </summary>
+    public void EndSession()
+    {
+        lock (_gate)
+        {
+            Pump();
+            _closed = true;
+            _revision++;
+        }
+    }
+
     public Task<TerminalObservation> ObserveAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            Reachable("terminal.observe");
             Pump();
             return Task.FromResult(Snapshot());
         }
@@ -153,6 +182,7 @@ public sealed class SimulatedTerminal : ITerminalDriver
             TerminalObservation snapshot;
             lock (_gate)
             {
+                Reachable("terminal.wait");
                 Pump();
                 snapshot = Snapshot();
             }
@@ -172,6 +202,7 @@ public sealed class SimulatedTerminal : ITerminalDriver
             int? exit;
             lock (_gate)
             {
+                Reachable("terminal.stream");
                 Pump();
                 screen = _screen;
                 exit = _exitCode;
@@ -191,6 +222,7 @@ public sealed class SimulatedTerminal : ITerminalDriver
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            Reachable("terminal.close");
             Pump();
             if (_closed) return Task.FromResult(false);
             _closed = true;
@@ -208,6 +240,7 @@ public sealed class SimulatedTerminal : ITerminalDriver
     {
         lock (_gate)
         {
+            Reachable(method);
             Pump();
             if (_closed) throw new SentioraException("session is released", method);
             if (_exitCode is not null) throw new SentioraException("session is not running", method);
@@ -224,6 +257,11 @@ public sealed class SimulatedTerminal : ITerminalDriver
 
             return _revision;
         }
+    }
+
+    private void Reachable(string method)
+    {
+        if (_connectionLost) throw new SentioraException("the connection to the terminal was lost", method);
     }
 
     private long Now
@@ -260,6 +298,7 @@ public sealed class SimulatedTerminal : ITerminalDriver
     {
         _screen = step.Screen;
         _revision++;
+        _effect = step.Effect;
         if (step.ExitCode is int code) _exitCode = code;
     }
 
@@ -275,5 +314,6 @@ public sealed class SimulatedTerminal : ITerminalDriver
         Rows = Rows,
         Cursor = new Cursor(),
         Screen = _screen,
+        Effect = _effect,
     };
 }
