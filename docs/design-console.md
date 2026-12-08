@@ -377,3 +377,16 @@ given as they were.
 `Totals`, and its `Entries` as a read-only collection, which no caller can add to or remove from after it is built;
 `Render()` writes it as text. The ledger, its formats and the other views are unchanged. Checks: `ContextViewTests`
 (6, in `tests/Creatura.Operator.Tests`).
+
+## The command line's usage errors write to the writer they are given
+
+`creatura ux` (`src/Creatura.Cli/UxCommand.cs`) takes the caller's `TextWriter`s. Its usage-error path — `Fail`, and
+the bare `ux` invocation that prints the usage text — writes to the writer it was handed and never to `Console.Out`
+or `Console.Error`. `Program` passes the real `Console.Out` and `Console.Error`, so the command still prints to the
+terminal; a caller that passes its own writer gets the text there instead.
+
+The checks capture output per test rather than redirecting the console. Every case in `UxCommandTests` builds a fresh
+`StringWriter` for the call it makes, and `UxParallelTests` runs two usage errors at once, each with its own writer,
+finding each writer holds exactly its own message and none of the other's. No check calls `Console.SetOut` or
+`Console.SetError`, so one case cannot see another's output and no result depends on process-wide console state.
+

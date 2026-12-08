@@ -52,6 +52,30 @@ public sealed class UxCommandTests : IDisposable
         Assert.Contains("creatura ux matrix (--demo | --adapter <file.json>)", err);
     }
 
+    /// <summary>
+    /// The usage-error path writes through the <see cref="TextWriter"/> it is handed and through nothing else. This case
+    /// replaces neither <see cref="Console.Out"/> nor <see cref="Console.Error"/>: the per-test writers are the only
+    /// destination, so two cases can never see each other's text.
+    /// </summary>
+    [Fact]
+    public async Task UsageError_WritesToInjectedWriter()
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var consoleOut = Console.Out;
+        var consoleError = Console.Error;
+
+        var code = await UxCommand.Run(["ux"], output, error);
+
+        Assert.Equal(2, code);
+        Assert.Equal("", output.ToString());
+        Assert.Contains("usage: creatura ux run (--demo | --adapter <file.json> --seat model:<name>)", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("creatura ux matrix (--demo | --adapter <file.json>)", error.ToString(), StringComparison.Ordinal);
+        // No Console.SetOut or Console.SetError ran (here or in the command): the process-wide streams are untouched.
+        Assert.Same(consoleOut, Console.Out);
+        Assert.Same(consoleError, Console.Error);
+    }
+
     [Fact]
     public async Task TheDemoAdapterIsPrintedAndParses()
     {
