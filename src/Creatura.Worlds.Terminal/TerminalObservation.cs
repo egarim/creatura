@@ -4,6 +4,17 @@ using Sentiora.Client;
 namespace Creatura.Worlds.Terminal;
 
 /// <summary>
+/// What the terminal says about the effect of the last action, when it says anything: still in flight, or failed. It is
+/// the application's word, so it can only hold a turn back (pending) or fail it (failed); it never makes one done.
+/// </summary>
+public enum TerminalEffect
+{
+    None,
+    Pending,
+    Failed,
+}
+
+/// <summary>
 /// One read of the terminal, split the way the runtime's own observation asks a consumer to split it: the objective
 /// half (state, pid, revision, running, exit, geometry) is what a world may put in its facts; <see cref="Screen"/> is
 /// the rendered report the persona reads, and is never a fact. The world cuts the screen to its text budget before
@@ -39,6 +50,9 @@ public sealed record TerminalObservation
 
     /// <summary>The rendered screen: the report, not a fact.</summary>
     public string Screen { get; init; } = "";
+
+    /// <summary>What the terminal reports of the last action's effect; <see cref="TerminalEffect.None"/> when it reports nothing.</summary>
+    public TerminalEffect Effect { get; init; }
 
     public static TerminalObservation From(Observation observation) => new()
     {
