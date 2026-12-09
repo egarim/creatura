@@ -118,6 +118,12 @@ public interface IAgentExtension
     /// <summary>The typed form of the veto. The default forwards the reason's text, so an extension written against the string still works.</summary>
     bool SuppressHandOff(TickContext context, HandOff handOff) => SuppressHandOff(context, handOff.Text);
 
+    /// <summary>
+    /// True when the run must stop now: a limit was crossed, or an owner wrote a stop. The loop asks this before a
+    /// tick and again after the seat, so a refusal made during a model call ends the run before another action.
+    /// </summary>
+    bool Halt(TickContext context) => false;
+
     /// <summary>True when this extension's <see cref="Sleep"/> stands in for the design's own consolidation.</summary>
     bool ReplacesSleep => false;
 
@@ -204,6 +210,17 @@ public sealed class ExtensionSet
                 context.Notes.Add(TraceText.KeptGoingPast(e.Name, handOff));
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when any extension asks the run to stop. The first one that does answers for the run.</summary>
+    public bool Halt(TickContext context)
+    {
+        foreach (var e in _extensions)
+        {
+            if (e.Halt(context)) return true;
         }
 
         return false;

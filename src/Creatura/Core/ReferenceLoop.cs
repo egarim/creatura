@@ -1,10 +1,10 @@
 namespace Creatura;
 
 /// <summary>
-/// The one in-process loop. Per tick: begin → the regulator's stop check → offer (quarantine, regulator shaping,
-/// extensions) → error and freedom (regulator, then the extension chain) → budget → the regulator's pre-decision
-/// → assemble and ask the seat → the decision row → no-route handling → admit → gate → act → judge → the
-/// regulator's record → verdict stop → goal check. Every hand-off goes through the extensions' veto, the stage
+/// The one in-process loop. Per tick: begin → the extensions' halt check → the regulator's stop check → offer
+/// (quarantine, regulator shaping, extensions) → error and freedom (regulator, then the extension chain) → budget
+/// → the regulator's pre-decision → assemble and ask the seat → the extensions' halt check → the decision row →
+/// no-route handling → admit → gate → act → judge → the regulator's record → verdict stop → goal check. Every hand-off goes through the extensions' veto, the stage
 /// refusal's included (the veto cancels the hand-off, never the refusal). After the loop: the regulator's notes,
 /// sleep, and the run. The control layer does the mechanics; the regulator fills
 /// the slots and writes the words; nothing design-specific lives here.
@@ -92,6 +92,9 @@ public sealed class ReferenceLoop : IAgent
             };
             ctx.Extensions = tctx;
 
+            // A limit or an owner stop that was already in place when the tick began ends the run before any work.
+            if (Halted(tctx)) break;
+
             // Error and freedom first, as the designs compute them, then the option space.
             var error = _regulator.Error(ctx);
             ctx.Stress = error;
@@ -159,6 +162,9 @@ public sealed class ReferenceLoop : IAgent
                 if (suggestion.Tool is null && _regulator.Unrouted(ctx) is { Tool: not null } own) suggestion = own;
                 if (suggestion.Tool is null && _ext.NoRoute(tctx) is { } alternative) suggestion = alternative;
             }
+
+            // The seat may have crossed a limit or seen an owner stop; that ends the run before the action is admitted.
+            if (Halted(tctx)) break;
 
             _regulator.Suggested(ctx, suggestion);
 
@@ -247,6 +253,19 @@ public sealed class ReferenceLoop : IAgent
         _regulator.Store(record);
         _store?.Save(_recordKey, record);
         return new AgentRun(Name, goalReached, lastTick, trace, notes) { Record = record, Proposals = _regulator.Proposals, Counters = counters };
+    }
+
+    /// <summary>
+    /// Ask the extensions whether the run must stop. A halt leaves exactly one <c>control/halt</c> row and one note,
+    /// however many times the loop asks, and returns true so the caller can break.
+    /// </summary>
+    private bool Halted(TickContext tctx)
+    {
+        if (tctx.Trace.Any(r => r.Level == "control" && r.Action == TraceText.Halt)) return true;
+        if (!_ext.Halt(tctx)) return false;
+        tctx.Trace.Add(new TraceEvent(tctx.Tick, "control", TraceText.Halt, 0, tctx.Freedom, TraceText.Halt, TraceKind.Escalated, "run stopped by a limit or an owner stop"));
+        tctx.Notes.Add("halt: run stopped by a limit or an owner stop");
+        return true;
     }
 
     /// <summary>
