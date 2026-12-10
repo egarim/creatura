@@ -29,9 +29,10 @@ public sealed class ModelClient
 
     /// <summary>
     /// The run's ceiling, quoted from the endpoint's prices before every call. Null is no limit; a call that would cross
-    /// either the USD or the token limit is refused before the transport sees it, and is not retried.
+    /// either the USD or the token limit is refused before the transport sees it, and is not retried. A runner may set
+    /// it after the client is built, once the command line has been read.
     /// </summary>
-    public RunLimit? Limit { get; init; }
+    public RunLimit? Limit { get; set; }
 
     /// <summary>What this client's calls have spent, one run's totals; a fresh, empty meter unless a caller shares one.</summary>
     public RunMeter Meter { get; init; } = new();
@@ -39,9 +40,38 @@ public sealed class ModelClient
     /// <summary>
     /// Where an owner stop is read from before every call: a directory holding <c>stop.json</c>, or the file itself.
     /// Null means no stop is checked. The file is read on every call, so a stop written after this client was built
-    /// refuses the next call.
+    /// refuses the next call. A runner may set it after the client is built, once the command line has been read.
     /// </summary>
-    public string? StopPath { get; init; }
+    public string? StopPath { get; set; }
+
+    private readonly object _haltGate = new();
+    private bool _halted;
+    private string? _haltReason;
+
+    /// <summary>
+    /// True once a call was refused by a limit or an owner stop. Sticky: a stop that is later removed, or a limit
+    /// recalculated, does not bring the same client back to life. <see cref="RunHaltExtension"/> reports it to the loop.
+    /// </summary>
+    public bool Halted
+    {
+        get { lock (_haltGate) return _halted; }
+    }
+
+    /// <summary>Why the client halted: the refusal's message, the first one seen.</summary>
+    public string? HaltReason
+    {
+        get { lock (_haltGate) return _haltReason; }
+    }
+
+    /// <summary>Marks the client halted, keeping the first reason; called by the client's own refusals and by the run's halt extension.</summary>
+    public void MarkHalted(string reason)
+    {
+        lock (_haltGate)
+        {
+            _haltReason ??= reason;
+            _halted = true;
+        }
+    }
 
     public IReadOnlyCollection<Provider> Providers => _transports.Keys.ToList();
 
@@ -105,11 +135,11 @@ public sealed class ModelClient
             }
             catch (Exception exception)
             {
-                return ModelReply.Failure(0, 0, FormattableString.Invariant($"owner stop at {StopPath} could not be read: {exception.GetType().Name}: {Secrets.Scrub(exception.Message)}"));
+                return Refuse(FormattableString.Invariant($"owner stop at {StopPath} could not be read: {exception.GetType().Name}: {Secrets.Scrub(exception.Message)}"));
             }
 
             if (stop is not null)
-                return ModelReply.Failure(0, 0, FormattableString.Invariant($"run stopped by owner '{stop.Owner}' at {stop.Timestamp:O}: {stop.Reason}"));
+                return Refuse(FormattableString.Invariant($"run stopped by owner '{stop.Owner}' at {stop.Timestamp:O}: {stop.Reason}"));
         }
 
         if (Limit is not { } limit) return null;
@@ -118,9 +148,9 @@ public sealed class ModelClient
         if (limit.MaxUsd is { } maxUsd)
         {
             if (quote is null)
-                return ModelReply.Failure(0, 0, $"run limit: {endpoint.Name} has no endpoint price, so a USD limit cannot be quoted");
+                return Refuse($"run limit: {endpoint.Name} has no endpoint price, so a USD limit cannot be quoted");
             if (Meter.Usd + quote.Value > maxUsd)
-                return ModelReply.Failure(0, 0, FormattableString.Invariant(
+                return Refuse(FormattableString.Invariant(
                     $"run limit: {Meter.Usd:0.######} USD spent + {quote.Value:0.######} quoted exceeds {maxUsd:0.######} USD"));
         }
 
@@ -128,11 +158,18 @@ public sealed class ModelClient
         {
             var requested = promptEstimate + maxTokens;
             if (Meter.Tokens + requested > maxTokensLimit)
-                return ModelReply.Failure(0, 0, FormattableString.Invariant(
+                return Refuse(FormattableString.Invariant(
                     $"run limit: {Meter.Tokens} tokens used + {requested} requested exceeds {maxTokensLimit} tokens"));
         }
 
         return null;
+    }
+
+    /// <summary>A refusal that ends the run: it is returned to the caller and leaves the client halted, so a later check cannot miss it.</summary>
+    private ModelReply Refuse(string message)
+    {
+        MarkHalted(message);
+        return ModelReply.Failure(0, 0, message);
     }
 
     /// <summary>Moves the meter by one returned call: the provider's reported tokens and the endpoint's price, or the quote when a successful call reports no tokens.</summary>
@@ -147,4 +184,70 @@ public sealed class ModelClient
 
     /// <summary>Kept for callers of the old client; <see cref="Secrets.Scrub"/> is the rule.</summary>
     public static string Scrub(string s) => Secrets.Scrub(s);
+}
+
+/// <summary>
+/// Tells the loop when a run must stop: an owner stop written to a directory, or a limit the client has already
+/// refused. One halt leaves exactly one <c>control/halt</c> row and one note, written by the loop. The client's
+/// <see cref="ModelClient.Halted"/> is sticky, so a stop removed between calls does not restart the same run.
+/// </summary>
+public sealed class RunHaltExtension : IAgentExtension
+{
+    private readonly ModelClient _client;
+    private readonly RunLimit? _limit;
+    private readonly RunMeter _meter;
+    private readonly string? _stopPath;
+
+    /// <param name="client">The client whose refusals and sticky halt this extension reports.</param>
+    /// <param name="limit">The run's ceiling, when the command line set one; the client also enforces it before a call.</param>
+    /// <param name="meter">The meter to read; the client's own when null.</param>
+    /// <param name="stopPath">A stop directory or <c>stop.json</c> path; null when no owner stop is watched.</param>
+    public RunHaltExtension(ModelClient client, RunLimit? limit = null, RunMeter? meter = null, string? stopPath = null)
+    {
+        _client = client;
+        _limit = limit;
+        _meter = meter ?? client.Meter;
+        _stopPath = stopPath;
+    }
+
+    public string Name => "run-halt";
+
+    /// <summary>Why the client halted, once it has: the refusal message, or the stop that was found.</summary>
+    public string? Reason => _client.HaltReason;
+
+    public bool Halt(TickContext context)
+    {
+        // Read the stop on every check: an owner may write it while the run is between calls.
+        if (_stopPath is not null)
+        {
+            try
+            {
+                if (OwnerStop.Read(_stopPath) is { } stop)
+                    _client.MarkHalted(FormattableString.Invariant($"run stopped by owner '{stop.Owner}' at {stop.Timestamp:O}: {stop.Reason}"));
+            }
+            catch (Exception exception)
+            {
+                _client.MarkHalted(FormattableString.Invariant($"owner stop at {_stopPath} could not be read: {exception.GetType().Name}: {Secrets.Scrub(exception.Message)}"));
+            }
+        }
+
+        if (_client.Halted) return true;
+
+        if (_limit is { } limit)
+        {
+            if (limit.MaxUsd is { } maxUsd && _meter.Usd > maxUsd)
+            {
+                _client.MarkHalted(FormattableString.Invariant($"run limit: {_meter.Usd:0.######} USD spent exceeds {maxUsd:0.######} USD"));
+                return true;
+            }
+
+            if (limit.MaxTokens is { } maxTokens && _meter.Tokens > maxTokens)
+            {
+                _client.MarkHalted(FormattableString.Invariant($"run limit: {_meter.Tokens} tokens used exceeds {maxTokens} tokens"));
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

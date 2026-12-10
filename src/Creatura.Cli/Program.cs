@@ -5,6 +5,7 @@ return args.FirstOrDefault() switch
 {
     "new" => Creatura.Cli.NewCommand.Run(args, Console.Out, Console.Error, Console.In, !Console.IsInputRedirected),
     "run" => await Creatura.Cli.RunCommand.Run(args, Console.Out, Console.Error),
+    "stop" => Creatura.Cli.RunCommand.Stop(args, Console.Out, Console.Error),
     "ux" => await Creatura.Cli.UxCommand.Run(args, Console.Out, Console.Error),
     "doctor" => Creatura.Cli.DoctorCommand.Run(args, Console.Out),
     "rate" => Creatura.Cli.RateCommand.Run(args, Console.Out, Console.Error),
@@ -27,6 +28,7 @@ static int Help(bool bare)
 
           new [agent|world|sk]         make a project from a template (creatura new --help)
           run --design <d> --world <w> try a design on a world with no code (creatura run --list)
+          stop <dir>                   write or clear an owner stop that ends a running run (creatura stop --help)
           ux run --demo                a persona uses a web app through a browser, judged by the app's data (creatura ux --help)
           doctor                       what is set up and what is missing, with the fix
           rate <path>...               the leaderboards of models, designs and prompts from the rows under the paths (creatura rate --help)
