@@ -66,8 +66,12 @@ public sealed class RegulatorContext
     /// <summary>The hook context the extensions see this tick, for a regulator that reads what they wrote.</summary>
     public TickContext Extensions { get; internal set; } = null!;
 
+    /// <summary>The charter the run is under, the layer's; null for a run without one.</summary>
+    public AgentCharter? Charter => Layer?.Charter;
+
+    /// <summary>A row in the regulator's words; under a charter it carries the charter's tag like every row the layer writes.</summary>
     public void Row(string level, string setPoint, double stress, double freedom, string action, TraceKind kind, string detail) =>
-        Trace.Add(new TraceEvent(Tick, level, setPoint, stress, freedom, action, kind, detail));
+        Trace.Add(new TraceEvent(Tick, level, setPoint, stress, freedom, action, kind, TraceText.WithCharter(detail, Charter)));
 
     public void Note(string note) => Notes.Add(note);
 }

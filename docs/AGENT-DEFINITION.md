@@ -63,5 +63,46 @@ version included, does.
 - **Trace**: every row the layer records carries the charter as a suffix on its detail,
   ` [charter {id} v{version}]` (`TraceText.WithCharter`).
 
+A tool the charter does not grant is refused in the layer's own words whatever frame renders the other rows, so
+every loop, the designs' regulators included, leaves the same **NotGranted row**: `Kind = Blocked`, the tool id as
+the action, the detail `refused: not granted by this agent's charter [charter {id} v{version}]`. `row.NotGranted` is
+true for that row.
+
+## Charter tags
+
+`CharterTags` (in `ControlLayer.cs`) adds two extension properties:
+
+- `charter.Tag` is `charter {id} v{version}`, the text every row written under the charter carries in brackets.
+- `row.Tag` is the tag a `TraceEvent` was written under, read back from its detail; null for a row written without
+  a charter.
+
+Rows a regulator writes through `RegulatorContext.Row` carry the tag as well (`RegulatorContext.Charter` is the
+layer's charter), so under a charter every row of a run says which definition it was written under.
+
+## Running a design under a charter
+
+`ReferenceLoop` takes the charter as its last argument (`charter:`), validates it and hands the same object to its
+`ControlLayer`. The run's **first note** is the charter line, before the regulator's own header:
+
+```
+charter {id} v{version} sha256 {ContentSha256}
+```
+
+`AgentBuild` carries an optional `Charter`; all six loops in `AgentCatalog` (`levin`, `bach`, `hybrid`, `peterson`,
+`orienting`, `adversary`) pass it to their `ReferenceLoop`. A plain agent (a control) cannot enforce a charter and
+refuses one with `ArgumentException`, as it refuses a layer or a store.
+
+From the command line:
+
+```bash
+creatura run --design bach --world restore --charter restorer.json
+```
+
+`--charter <path>` reads the charter JSON file, prints the charter line (`charter {id} v{version} sha256 {hash}`)
+after the run's header, and runs the design under it: ungranted tools are not offered and are refused with a
+NotGranted row, and every trace row ends in ` [charter {id} v{version}]`. A file that is missing or cannot be read,
+a file that is not a valid charter, or a charter given to a plain agent is a usage error: the run does not start
+and the command exits **2**.
+
 Without a charter nothing changes: every tool is granted and every row is written exactly as before, which the
 golden traces and `AgentCharterTests` hold.

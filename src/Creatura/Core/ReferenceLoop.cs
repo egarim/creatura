@@ -19,6 +19,7 @@ public sealed class ReferenceLoop : IAgent
     private readonly ControlLayerOptions _layerOptions;
     private readonly IRecordStore? _store;
     private readonly string _recordKey;
+    private readonly AgentCharter? _charter;
 
     /// <param name="regulator">The design in the slots.</param>
     /// <param name="policy">The seat; the planner when null.</param>
@@ -28,7 +29,8 @@ public sealed class ReferenceLoop : IAgent
     /// <param name="name">The run's agent name; the regulator's type name when null.</param>
     /// <param name="store">Where the record is loaded from before the run and saved to after sleep; none when null (the run still leaves its record on <see cref="AgentRun.Record"/>).</param>
     /// <param name="recordKey">The record's key in the store; the agent name when null.</param>
-    public ReferenceLoop(IRegulator regulator, IPolicy? policy = null, AgentTask? task = null, AgentOptions? options = null, ControlLayerOptions? layer = null, string? name = null, IRecordStore? store = null, string? recordKey = null)
+    /// <param name="charter">The agent's definition: the layer offers and admits only its granted tools, every row carries its tag, and the run's first note names it with its hash; none when null.</param>
+    public ReferenceLoop(IRegulator regulator, IPolicy? policy = null, AgentTask? task = null, AgentOptions? options = null, ControlLayerOptions? layer = null, string? name = null, IRecordStore? store = null, string? recordKey = null, AgentCharter? charter = null)
     {
         _regulator = regulator;
         _policy = policy ?? new PlannerPolicy();
@@ -39,6 +41,7 @@ public sealed class ReferenceLoop : IAgent
         Name = name ?? regulator.GetType().Name;
         _store = store;
         _recordKey = recordKey ?? Name;
+        _charter = charter?.Validate();
     }
 
     public string Name { get; }
@@ -47,6 +50,9 @@ public sealed class ReferenceLoop : IAgent
 
     /// <summary>The record's key in the store: the one given, else the agent name.</summary>
     public string RecordKey => _recordKey;
+
+    /// <summary>The charter the run is under, handed to the control layer as it is; null for a run without one.</summary>
+    public AgentCharter? Charter => _charter;
 
     public async Task<AgentRun> RunAsync(IWorld world, int maxTicks = 40, CancellationToken cancellationToken = default)
     {
@@ -62,12 +68,14 @@ public sealed class ReferenceLoop : IAgent
         var casesBefore = record.Cases;
         _regulator.Load(record);
         var self = _regulator.Self ?? _regulator.Identity.NewSelfModel();
-        var layer = new ControlLayer(world, _task, self, _layerOptions, _regulator, _regulator.Predictions, _regulator.Audit, trace, notes, _regulator.Ledger, _regulator.Distrust);
+        var layer = new ControlLayer(world, _task, self, _layerOptions, _regulator, _regulator.Predictions, _regulator.Audit, trace, notes, _regulator.Ledger, _regulator.Distrust, _charter);
         var ctx = new RegulatorContext
         {
             Agent = Name, World = world, Task = _task, PolicyName = _policy.Name, Options = _options, MaxTicks = maxTicks,
             Trace = trace, Notes = notes, Layer = layer, History = history,
         };
+        // The charter first, before the regulator's header: which definition, which version, which content.
+        if (_charter is not null) notes.Add(_charter.Note);
         _regulator.BeforeRun(ctx);
         ctx.Extensions = new TickContext
         {
@@ -190,7 +198,9 @@ public sealed class ReferenceLoop : IAgent
                     continue;
                 }
 
-                history.Add($"{suggestion.Tool} → refused: not visible");
+                history.Add(admission.Refusal == RefusalReason.NotGranted
+                    ? $"{suggestion.Tool} → refused: {TraceText.Why(RefusalReason.NotGranted)}"
+                    : $"{suggestion.Tool} → refused: not visible");
                 if (HandsOff(layer, ctx, tctx, HandOff.IllegalAction, "illegal action")) break;
                 continue;
             }

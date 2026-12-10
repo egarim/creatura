@@ -298,7 +298,10 @@ public sealed class ControlLayer
         if (refusal is { } why)
         {
             Failures++;
-            _frame.Refused(this, toolId, why);
+            // A tool the charter does not grant is refused in the layer's own words whatever the frame, so every loop
+            // leaves the same NotGranted row; every other refusal is the frame's to render.
+            if (why == RefusalReason.NotGranted) Record("organism", "visibility", 1.0, toolId, TraceKind.Blocked, TraceText.Refused(why));
+            else _frame.Refused(this, toolId, why);
             // A decision layer that keeps naming refused tools has run out of budget: end this round.
             return Admission.Refuse(tool, why, Failures > Budget,
                 $"REFUSED: {toolId} is not available ({TraceText.Why(why)}). Choose among the tools offered.");
@@ -473,5 +476,40 @@ public sealed class ControlLayer
         Record("organism", "consolidation", 0.0, TraceText.Sleep, TraceKind.Consolidated,
             string.Create(TraceText.Culture, $"coherence {Audit.Score:P0}, predictions {Predictions.Accuracy:P0} over {Predictions.Total}, stage {Self.Stage.Level}"));
         Note(string.Create(TraceText.Culture, $"coherence {Audit.Score:P0}; reliabilities: {(skills.Count > 0 ? string.Join(", ", skills) : "none")}"));
+    }
+}
+
+/// <summary>
+/// The charter tag on a charter and on the rows written under it: <c>charter {id} v{version}</c>, the text
+/// <see cref="TraceText.WithCharter"/> appends to every row the layer and the regulator write.
+/// </summary>
+public static class CharterTags
+{
+    extension(AgentCharter charter)
+    {
+        /// <summary>The tag the rows written under this charter carry: "charter {id} v{version}".</summary>
+        public string Tag => TraceText.Charter(charter);
+
+        /// <summary>The run's first note under this charter: "charter {id} v{version} sha256 {hash}".</summary>
+        public string Note => $"{TraceText.Charter(charter)} sha256 {charter.ContentSha256}";
+    }
+
+    extension(TraceEvent row)
+    {
+        /// <summary>The charter tag the row was written under; null for a row written without a charter.</summary>
+        public string? Tag
+        {
+            get
+            {
+                const string open = " [charter ";
+                if (!row.Detail.EndsWith(']')) return null;
+                var at = row.Detail.LastIndexOf(open, StringComparison.Ordinal);
+                return at < 0 ? null : row.Detail[(at + 2)..^1];
+            }
+        }
+
+        /// <summary>True for the row the layer writes when it refuses a tool the charter does not grant.</summary>
+        public bool NotGranted =>
+            row.Kind == TraceKind.Blocked && row.Detail.StartsWith(TraceText.Refused(RefusalReason.NotGranted), StringComparison.Ordinal);
     }
 }
