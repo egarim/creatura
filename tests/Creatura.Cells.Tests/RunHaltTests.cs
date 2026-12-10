@@ -18,17 +18,21 @@ public sealed class RunHaltTests
     [Fact]
     public async Task TheLoopAsksHaltAtTickStartAndAfterTheSeatAndWritesOneRowAndNote()
     {
-        var extension = new SecondCallHalt();
-        var agent = AgentCatalog.Make("bach", new AgentBuild(new PlannerPolicy(), RestoreServiceDomain.Task, AgentOptions.With(extension), 1));
+        // One observable log records the order: the tick-start check, the seat, then the check after the seat.
+        var log = new List<string>();
+        var extension = new SecondCallHalt(log);
+        var agent = AgentCatalog.Make("bach", new AgentBuild(new RecordingPolicy(log), RestoreServiceDomain.Task, AgentOptions.With(extension), 1));
 
         var run = await agent.RunAsync(RestoreServiceDomain.NewWorld(), maxTicks: 5);
 
-        // Tick start asked first (false), the seat came back, and the second check ended the run before an action.
+        // The first check (tick start) passed, the seat chose, and the second check (after the seat) ended the run:
+        // not two checks at the tick's start, and not two before the seat.
+        Assert.Equal(["halt", "seat", "halt"], log);
         Assert.Equal(2, extension.Calls);
         Assert.Equal(1, run.Ticks);
         var halts = run.Trace.Where(r => r.Level == "control" && r.Action == TraceText.Halt).ToList();
         Assert.Single(halts);
-        Assert.Contains(run.Notes, n => n.StartsWith("halt:", StringComparison.Ordinal));
+        Assert.Contains(run.Notes, n => n == "halt: run stopped by a limit or an owner stop");
     }
 
     [Fact]
@@ -79,7 +83,13 @@ public sealed class RunHaltTests
         Assert.Contains("spent:", text);
         Assert.Contains("halted:", text);
         Assert.Equal(1.0m, client.Meter.Usd);
-        Assert.NotEmpty(handler.Requests);
+
+        // The first call spent exactly the ceiling and the second was refused before the transport saw it, so the
+        // limit is what stopped the run rather than a run that happened to end at equality.
+        Assert.Single(handler.Requests);
+        Assert.True(client.Halted);
+        Assert.Contains("run limit", client.HaltReason);
+        Assert.Contains("exceeds", client.HaltReason);
     }
 
     [Fact]
@@ -97,7 +107,13 @@ public sealed class RunHaltTests
         Assert.Contains("spent:", text);
         Assert.Contains("halted:", text);
         Assert.Equal(100_000L, client.Meter.Tokens);
-        Assert.NotEmpty(handler.Requests);
+
+        // The first call used exactly the ceiling and the second was refused before the transport saw it, so the
+        // token limit is what stopped the run rather than a run that happened to end at equality.
+        Assert.Single(handler.Requests);
+        Assert.True(client.Halted);
+        Assert.Contains("run limit", client.HaltReason);
+        Assert.Contains("tokens", client.HaltReason);
     }
 
     [Fact]
@@ -110,11 +126,18 @@ public sealed class RunHaltTests
         var client = Client(handler);
         var resolver = new SeatResolver(client, Catalog());
 
-        var (code, text, error) = await Run(resolver, client, "--stop-dir", home.Path);
+        // --trace so the halt row the loop recorded is printed, not hidden among the shown rows.
+        var (code, text, error) = await Run(resolver, client, "--stop-dir", home.Path, "--trace");
 
         Assert.True(code == 3, error);
         Assert.Single(handler.Requests);
-        Assert.Contains("halt", text);
+
+        // The loop recorded the control/halt row and the note, and both name the stop that ended the run.
+        Assert.Contains(text.Split('\n'), line =>
+            line.Contains("control", StringComparison.Ordinal)
+            && line.Contains("halt", StringComparison.Ordinal)
+            && line.Contains("run stopped by a limit or an owner stop", StringComparison.Ordinal));
+        Assert.Contains("· halt: run stopped by a limit or an owner stop", text);
         Assert.Contains("maintenance", text);
         Assert.Contains("halted:", text);
     }
@@ -182,11 +205,36 @@ public sealed class RunHaltTests
     /// <summary>Asks to halt on the second check: the tick's first check passes and the one after the seat stops the run.</summary>
     private sealed class SecondCallHalt : IAgentExtension
     {
+        private readonly List<string> _log;
+
+        public SecondCallHalt(List<string> log) => _log = log;
+
         public int Calls { get; private set; }
 
         public string Name => "fake-halt";
 
-        public bool Halt(TickContext context) => ++Calls >= 2;
+        public bool Halt(TickContext context)
+        {
+            _log.Add("halt");
+            return ++Calls >= 2;
+        }
+    }
+
+    /// <summary>A seat that is observably asked: the planner's choice, logged between the loop's two halt checks.</summary>
+    private sealed class RecordingPolicy : IPolicy
+    {
+        private readonly List<string> _log;
+        private readonly PlannerPolicy _inner = new();
+
+        public RecordingPolicy(List<string> log) => _log = log;
+
+        public string Name => "recording";
+
+        public Task<PolicySuggestion> NextAsync(PolicyContext context, CancellationToken cancellationToken = default)
+        {
+            _log.Add("seat");
+            return _inner.NextAsync(context, cancellationToken);
+        }
     }
 
     /// <summary>A stub transport: one OpenAI-compatible reply, and an optional side effect on the first request.</summary>
