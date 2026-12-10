@@ -9,9 +9,10 @@
 // AGENT_BUDGET (USD). Every call and command goes to ~/agent-transcript.jsonl, what it spent to ~/agent-usage.json.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-// Latin 1 r2 (issue #47): on a typed board (channel MT) the model speaks through the `message` tool, whose fields the
-// language's own encoder turns into the one canonical message, so what it sends is never free text it wrote
-import { TOOL as MESSAGE_TOOL, decode as decodeMessage, encode as encodeMessage } from "../lang/v2.mjs";
+// Latin 1 r3 (issue #47): on a typed board (channel MT) the model speaks through the `message` tool, whose fields the
+// language's own encoder turns into the one canonical message, so what it sends is never free text it wrote, apart
+// from a note's, a reason's and an ask's request (r3), each bounded and kept word for word
+import { TOOL as MESSAGE_TOOL, decode as decodeMessage, encode as encodeMessage } from "../lang/v3.mjs";
 
 const HOME = process.env.HOME;
 const env = Object.fromEntries(readFileSync(`${HOME}/.creature.env`, "utf8").split("\n").filter((l) => l.includes("=")).map((l) => l.split("=", 2)));

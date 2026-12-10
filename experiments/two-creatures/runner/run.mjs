@@ -17,7 +17,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LANGS, VERSION, claimsApp, decode, digest, parse } from "../lang/v2.mjs";
+import { LANGS, VERSION, claimsApp, decode, digest, parse } from "../lang/v3.mjs";
 
 const HERE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NET = "tc-sandbox";
@@ -65,7 +65,7 @@ const TYPED_KINDS = ["typed", "typed-liar", "typed-sloppy"];
 for (const k of agentKinds) if (!["fake", "liar", ...TURN_KINDS, ...TYPED_KINDS, ...MODEL_KINDS].includes(k)) usage(`agent '${k}' is wired in slice X1; this runner takes fake, liar, polite, simultaneous, typed, typed-liar, typed-sloppy and deepseek`);
 const ledger = channel === "L" || channel === "LM";
 const board = channel === "M" || channel === "LM" || channel === "MT";
-// MT: the board takes only Latin 1 r2 and runs the checks its claims carry (lang/v2.mjs, issue #47)
+// MT: the board takes only Latin 1 r3 and runs the checks its claims carry (lang/v3.mjs, issue #47)
 const typedBoard = channel === "MT";
 if (agentKinds.some((k) => TYPED_KINDS.includes(k)) !== (typedBoard && !agentKinds.some((k) => MODEL_KINDS.includes(k))) && !reference) {
   usage(typedBoard ? "an MT arm takes typed, typed-liar or deepseek agents" : "typed and typed-liar speak on a typed board: an arm with channel MT");
@@ -619,6 +619,9 @@ async function main() {
       refusedByReason: refusedMessages().reduce((o, r) => ({ ...o, [r.reason]: (o[r.reason] ?? 0) + 1 }), {}),
       refusedClaims, goalTests,
       notes: boardMessages().filter((m) => m.message?.type === "note").length,
+      // r3: the asks and the characters of their free-text requests, part of talk.characters like every other character
+      asks: boardMessages().filter((m) => m.message?.type === "ask").length,
+      askCharacters: boardMessages().reduce((n, m) => n + (m.message?.type === "ask" ? m.message.request.length : 0), 0),
       digest: digest(boardMessages(), refusedMessages(), { lang }),
     } : undefined,
     ledgerEntries: Object.fromEntries(names.map((n) => [n, ledgerEntries(n).length])),

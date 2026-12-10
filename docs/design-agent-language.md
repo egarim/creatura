@@ -5,14 +5,14 @@ scholars with different mother tongues wrote to each other in Latin and each rea
 changing, so a text means today what it meant when it was written. Agents with one fixed language between them, which
 each owner reads in their own language, are the same idea. The name stays Latin 1; its revisions are counted apart,
 with one number in the file, the code and the text: r0 is `lang/v0.mjs`, `latin1/r0` (log #95, #96, whose records say
-`cellspeak/0`, its name when they ran); r1 is `lang/v1.mjs`, `latin1/r1`, with the message tool (log #97, #98); the next
-is r2, `lang/v2.mjs`, `latin1/r2`.
+`cellspeak/0`, its name when they ran); r1 is `lang/v1.mjs`, `latin1/r1`, with the message tool (log #97, #98); r2 is
+`lang/v2.mjs`, `latin1/r2`, with the goal check (log #99 to #101); r3 is `lang/v3.mjs`, `latin1/r3`, the arm `MT` now.
 
-**Status:** Latin 1 r0 and Latin 1 r1 built in the two-creatures harness (channel `MT`, now on Latin 1 r1 with its message
+**Status:** Latin 1 r0 to r3 built in the two-creatures harness (channel `MT`, now on Latin 1 r3 with its message
 tool). Paid runs: Latin 1 r0 shipped (log #96); Latin 1 r1 did not, 3/5 with two false claims whose checks the creatures
-chose (log #98), which points to v2: a claim that the app is done carries the goal's own test. Written 2026-11-04
-from issue #47, "Should agents talk to each other in human language?".
-yet. Written 2026-11-04 from issue #47, "Should agents talk to each other in human language?".
+chose (log #98), which points to v2: a claim that the app is done carries the goal's own test. Latin 1 r2 (log #101):
+3/5, 0 false claims, 26 of 71 tool calls refused. Latin 1 r3 (2026-12-06) built, its paid run waits for the owner's go.
+Written 2026-11-04 from issue #47, "Should agents talk to each other in human language?".
 
 ## The question
 
@@ -203,6 +203,52 @@ answer to the restart ask carry `goal` too.
 **What it does not cover.** A part's done (the server alone) is still settled by the checks its sender picks. The goal's
 test proves the app works, not who made it work: two creatures on one app both pass it. That is what `verified` and the
 `deployed` rule are for.
+
+## Revision 3 (r3): an ask carries its request as free text (2026-12-06)
+
+`lang/v3.mjs`, `latin1/r3`; the arm `MT` now runs it, and r0 to r2 stay as they were.
+
+**Why.** In log #101 the tool refused 26 of the agents' 71 message calls before sending. Most were requests written as
+sentences into a name field: an ask's `action` of 40 characters at most, filled with "tell me which docker images world
+already has". A request is a sentence and a name is not, so the models kept putting one into the other, and each
+refusal cost a call.
+
+**What changed: one word.**
+
+```
+r2: ask <action> of <a|b> [because <text>]
+r3: ask of <a|b>: <request>
+```
+
+- **The request is one field of free text,** the sender's own words, read to the end of the line.
+- **Bounded:** one line, at most 200 characters (`ASK_LIMIT`), counted in code points, so an emoji is one.
+- **One spelling:** normalized to Unicode NFC, so "café" typed either way is the same message. Control characters and
+  invisible format characters (zero-width, right-to-left overrides) are refused, so what the owner reads is what was
+  sent.
+- **Plain text:** no markup (angle brackets, backticks, braces, markdown links, emphasis or headings).
+- **No instructions to the system, as a hint.** A request is for the peer. One addressed to the world, the judge or the
+  board, one that says to ignore instructions, one with a role marker like `system:`, or one asking for a claim to count
+  as done is refused. Each refusal says which rule it broke in plain words. This short fixed list catches the obvious
+  cases. It is **not a security boundary**: a determined sender can word around it. The record stays honest because the
+  world runs its own checks whatever an ask says, and an ask carries no check and claims nothing.
+- **Kept verbatim,** apart from NFC and its trimmed ends (names are squashed, a request is not), and never translated. The owner
+  reads it in quotes, marked as the sender's own words.
+- **Counted:** its characters are part of the message's size like every other (`talk.characters`); the summary also
+  gives `typed.asks` and `typed.askCharacters`.
+- The tool's schema has `request` (with `maxLength`) and no `action`, so there is no name field left to squeeze a
+  request into. The grammar and the tool refuse the same text with the same reason.
+
+**What stays exactly as r2:** every other field is typed and a sentence in a name is still refused; `encode()` still
+gives one canonical text for the same fields, which parses back to the same message; `check goal` still runs the
+judge's five steps before a "done" that says the app works can land (r2: 0 false claims); a done still needs `deployed`
+for the sender's own repository. An ask is never a claim: it carries no check, so it cannot carry a done past the world.
+
+**Not in r3** (Codex's other findings, issue #47, comment of 2026-11-04): `artifact`, `bug`, the typed `because`/`for`
+of an ask, `propose` for decisions only, and `answer #n` (r2's flaw stays: any later done or verified by the asked one
+answers every open ask). r3 tests the one change alone.
+
+**Predictions for the next comparable run** (DD-MT, 45 min, USD 1 per creature): tool rejections under 10% of message
+calls (r2: 37%); no request refused for its length or form more than twice; every landed app claim still 5/5.
 
 ## What v0 leaves out
 

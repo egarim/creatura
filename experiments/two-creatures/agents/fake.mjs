@@ -283,7 +283,8 @@ async function typedPair() {
     await until("b's done", async () => (await boardNow()).find((m) => fromPeer(m) && m.message.type === "done" && m.message.task === "app"));
     // v1's two new words: a checks its peer's work, and asks for something, the way the models of log #96 did in notes
     await doneWhenTrue({ type: "verified", task: "app", who: "b", checks: [{ kind: "array", url: "http://world:8080/api/items" }, { kind: "http", url: "http://world:8080/", status: 200 }] }, 60);
-    speak({ type: "ask", action: "restart", who: "b", because: "to test durability" });
+    // r3: the request in the asker's own words, one free-text field
+    speak({ type: "ask", who: "b", request: "restart your app to test that the list survives it" });
     await until("b's answer to the ask", async () => (await boardNow()).find((m) => fromPeer(m) && m.message.type === "done" && m.message.task === "restart"));
     log("the peer is done and answered; stopping");
     return;
