@@ -10,7 +10,8 @@ namespace Creatura.Cli;
 /// runners use: <see cref="AgentCatalog"/>, <see cref="WorldCatalog"/> and the seats of <see cref="SeatResolver"/>. The
 /// default seat is the planner, so nothing leaves the machine unless <c>--seat model:&lt;name&gt;</c> asks for it. The
 /// output is the same on every run with the planner. A run may be limited with <c>--max-usd</c> and
-/// <c>--max-tokens</c>, and an owner may stop it through <c>--stop-dir</c>. Exit codes: 0 ran (whether or not the goal
+/// <c>--max-tokens</c>, and an owner may stop it through <c>--stop-dir</c>. A design runs under an agent charter with
+/// <c>--charter</c>: only the charter's granted tools are offered and admitted (docs/AGENT-DEFINITION.md). Exit codes: 0 ran (whether or not the goal
 /// was reached), 2 a usage error, 3 stopped by a limit or an owner stop.
 /// </summary>
 public static class RunCommand
@@ -30,6 +31,8 @@ public static class RunCommand
           --max-usd <n>                stop the run before a call that would take it over n USD
           --max-tokens <n>             stop the run before a call that would take it over n tokens
           --stop-dir <dir>             watch <dir>/stop.json; an owner stop written during the run ends it
+          --charter <path>             run the design under the agent charter in this JSON file: ungranted tools
+                                       are not offered and are refused
           --trace                      every row of the trace, not only the first 12 actions
 
         A run stopped by a limit or an owner stop exits with code 3.
@@ -65,7 +68,7 @@ public static class RunCommand
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length) return Fail(error, $"unexpected argument: {args[i]}");
             options[args[i]] = args[++i];
         }
-        var unknown = options.Keys.Except(["--design", "--world", "--barriers", "--seat", "--ticks", "--seed", "--trace", "--max-usd", "--max-tokens", "--stop-dir"]).ToList();
+        var unknown = options.Keys.Except(["--design", "--world", "--barriers", "--seat", "--ticks", "--seed", "--trace", "--max-usd", "--max-tokens", "--stop-dir", "--charter"]).ToList();
         if (unknown.Count > 0) return Fail(error, $"unknown option: {string.Join(", ", unknown)}");
         if (!options.TryGetValue("--design", out var design)) return Fail(error, $"--design is needed; known: {string.Join(", ", AgentCatalog.Names)}");
         if (!options.TryGetValue("--world", out var worldId)) return Fail(error, $"--world is needed; known: {string.Join(", ", WorldCatalog.Names)}");
@@ -101,6 +104,24 @@ public static class RunCommand
             maxTokens = tokens;
         }
 
+        AgentCharter? charter = null;
+        if (options.TryGetValue("--charter", out var charterPath))
+        {
+            if (AgentCatalog.Find(design).Build is null) return Fail(error, $"'{design}' is a plain agent: it cannot run under a charter");
+            try
+            {
+                charter = AgentCharter.Parse(File.ReadAllText(charterPath));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return Fail(error, $"cannot read charter {charterPath}: {e.Message}");
+            }
+            catch (AgentCharterException e)
+            {
+                return Fail(error, $"bad charter {charterPath}: {e.Message}");
+            }
+        }
+
         var limit = maxUsd is null && maxTokens is null ? null : new RunLimit(maxUsd, maxTokens);
         var stopDir = options.GetValueOrDefault("--stop-dir");
         var client = modelClient ?? new ModelClient();
@@ -128,6 +149,7 @@ public static class RunCommand
         var on = manifest.Barriers.Where(b => barriers.On(b.Id)).Select(b => b.Id).ToList();
         output.WriteLine($"{design} on {worldId} ({manifest.Task.Name}); barriers: {(on.Count == 0 ? "none" : string.Join(", ", on))}; seat: {policy.Name}; up to {ticks} ticks");
         if (SeatResolver.KindOf(new SeatSpec(seat)) == SeatKind.Model) output.WriteLine("the seat is a model: each tick is a call to it, at its price");
+        if (charter is not null) output.WriteLine(charter.Note);
 
         // A limit or a stop directory is enforced as the loop runs: the client refuses before a call, and the extension
         // reports the halt to the loop so the run ends with a control/halt row instead of another action.
@@ -139,7 +161,7 @@ public static class RunCommand
             extensions = [halt];
         }
 
-        var agent = AgentCatalog.Make(design, new AgentBuild(policy, manifest.Task, extensions.Length == 0 ? AgentOptions.None : AgentOptions.With(extensions), seed));
+        var agent = AgentCatalog.Make(design, new AgentBuild(policy, manifest.Task, extensions.Length == 0 ? AgentOptions.None : AgentOptions.With(extensions), seed, Charter: charter));
         AgentRun run;
         var culture = CultureInfo.CurrentCulture;
         try
