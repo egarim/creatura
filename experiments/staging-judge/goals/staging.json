@@ -1,0 +1,96 @@
+{
+  "about": "What customers asked for, checked on staging as the customer would. Read-only goals only: never sign in with a real person's account, never pay, never submit real data. A goal whose 'needs' cannot be met is recorded as such and is neither passed nor failed.",
+  "goals": [
+    {
+      "id": "nyumba-browse-anon",
+      "project": "Nyumba",
+      "customer": "Ivo",
+      "persona": "You are a person in Tanzania looking for a house or a plot to buy. You have no account on this site and you do not want to make one yet.",
+      "request": "Visitors can browse the listings without an account.",
+      "task": "Look at the properties for sale and open one to see its details, without signing in or creating an account.",
+      "url": "https://staging.nyumbamarket.com/",
+      "pass": "Property listings (cards with a price or a location) are shown without signing in, and opening one shows its details without a sign-in wall.",
+      "ticks": 8
+    },
+    {
+      "id": "nyumba-create-account-offered",
+      "project": "Nyumba",
+      "customer": "Ivo",
+      "persona": "You are a person in Tanzania browsing properties. You have no account. When the site asks you to sign in, you want to make a new account instead.",
+      "request": "A create-account path is offered from the account prompts.",
+      "task": "Try to save a property or contact its agent. When the site asks you to sign in, find how to create a new account. Stop when you see the place to create one; do not fill it in.",
+      "url": "https://staging.nyumbamarket.com/",
+      "pass": "A prompt that asks the visitor to sign in (or the sign-in page it leads to) offers a visible create-account / sign-up / register option. Seeing that option, or reaching the sign-up form, is a pass; nothing has to be submitted.",
+      "ticks": 10
+    },
+    {
+      "id": "nyumba-offplan-media",
+      "project": "Nyumba",
+      "customer": "Ivo",
+      "persona": "You are a buyer interested in off-plan property (sold before or while it is being built). You want to see what it will look like.",
+      "request": "An off-plan listing can show one thumbnail plus a video.",
+      "task": "Find an off-plan property (one being built or not yet built) and look at its photo and its video.",
+      "url": "https://staging.nyumbamarket.com/",
+      "pass": "An off-plan listing is found whose page shows a thumbnail image and a video (a video player, or a clearly labelled video the visitor can play).",
+      "ticks": 10
+    },
+    {
+      "id": "nyumba-publish-whatsapp",
+      "project": "Nyumba",
+      "customer": "Ivo",
+      "request": "The post wizard's Publish uses the agent profile's WhatsApp number.",
+      "url": "https://staging.nyumbamarket.com/",
+      "pass": "A signed-in test agent's new post, at Publish, carries the WhatsApp number from the agent's profile.",
+      "needs": "test-account",
+      "accountFile": "~/.config/xafbase/nyumba-staging-accounts.txt",
+      "note": "Nyumba's deploy/README.md documents staging seed accounts (demo.agent) with passwords in ~/.config/xafbase/nyumba-staging-accounts.txt on the machine that seeded them. The file is not on this box, and the goal would also publish a post, which this judge does not do yet."
+    },
+    {
+      "id": "boutique-answers",
+      "project": "Boutique",
+      "customer": "joche",
+      "persona": "You are the owner of a small company. You open your Boutique staging site to see that it is up.",
+      "request": "The Boutique staging site answers.",
+      "task": "Open the site and see that it loads and shows the Boutique app.",
+      "url": "https://b.staging.nuv.os.sv/",
+      "pass": "The page loads and shows the Boutique app (its name and its screens), not an error page and not a blank page.",
+      "ticks": 3
+    },
+    {
+      "id": "boutique-owner-screens",
+      "project": "Boutique",
+      "customer": "joche",
+      "request": "The owner screens (proposal review, decisions) work for the owner.",
+      "url": "https://b.staging.nuv.os.sv/",
+      "pass": "The owner, signed in, can review a proposal and record a decision.",
+      "needs": "owner-session",
+      "note": "Needs the owner's session; the judge does not invent access."
+    },
+    {
+      "id": "facturasv-free-plan",
+      "project": "FacturaSV",
+      "customer": "a small business in El Salvador",
+      "persona": "You run a small shop in El Salvador and need to issue electronic invoices (DTE). You want to know if there is a free plan before you sign up. You read Spanish and English.",
+      "request": "The landing page shows the free plan.",
+      "task": "Find out whether this invoicing service has a free plan, and what it includes.",
+      "url": "https://staging.factura.mi.sv/",
+      "pass": "The landing page, or a pricing page reached from it, clearly shows a free plan (named free / gratis / gratuito, or priced at $0).",
+      "ticks": 8
+    },
+    {
+      "id": "facturasv-signup-starts",
+      "project": "FacturaSV",
+      "customer": "a small business in El Salvador",
+      "persona": "You run a small shop in El Salvador. You decided to try this invoicing service and want to start creating an account. You read Spanish and English. You do not type any personal data.",
+      "request": "The sign-up path starts.",
+      "task": "Start creating an account for your business. Stop as soon as you see the form where you would register; do not fill it in or send it.",
+      "url": "https://staging.factura.mi.sv/",
+      "pass": "From the landing page, the sign-up / create-account / start-free path reaches a registration form (fields for a new account). Nothing has to be submitted.",
+      "ticks": 8
+    }
+  ],
+  "skipped": [
+    { "project": "Lecciones", "why": "egarim/lecciones's README lists no public staging URL with a customer flow." },
+    { "project": "Cosmos", "why": "egarim/cosmos's README lists no public staging URL with a customer flow." }
+  ]
+}

@@ -232,6 +232,7 @@ public class SeatTests
     [Theory]
     [InlineData("click 2", null, "click", 2)]
     [InlineData("Tap #3", null, "click", 3)]
+    [InlineData("click", "10", "click", 10)]
     [InlineData("type 1", "milk", "type", 1)]
     [InlineData("select 4", "Blue", "choose", 4)]
     [InlineData("back", null, "back", null)]
