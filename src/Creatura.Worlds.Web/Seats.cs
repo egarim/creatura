@@ -28,6 +28,13 @@ public sealed record PersonAction(string Verb, int? Number, string? Text)
             return new PersonAction(verb switch { "tap" => "click", "select" => "choose", _ => verb }, n, text);
         }
 
+        // Some models (DeepSeek v4-flash) put the control's number in "text" beside a bare click: {"action": "click", "text": "10"}.
+        if (verb is "click" or "tap" && words.Length == 1
+            && int.TryParse((text ?? "").Trim().TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out var m))
+        {
+            return new PersonAction("click", m, null);
+        }
+
         return null;
     }
 
