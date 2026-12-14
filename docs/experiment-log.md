@@ -639,3 +639,17 @@ runs are recorded only in the design note.
 - #101: `run.mjs --arm DD-MT --agents deepseek,deepseek --minutes 45 --budget 1 --check-every 300`
 
 </details>
+
+## Step SJ
+
+1 entries; 0 touched the battery's seeds 0 to 49.
+
+| # | when | commit | kind | seeds | what | result | used for |
+|---|---|---|---|---|---|---|---|
+| 102 | 2026-12-14 07:30 | `f539a1a`* | check | — | Staging progress judge: passed on staging 4 of 8 | staging-judge: passed on staging 4 of 8 (fail 2, unclear 0, needs access 2); $0.040 of $0.50, 86453 tokens; single judge; experiments/staging-judge/results/20261214-042750/board.md  - nyumba-browse-anon: pass (single judge) — DeepSeek v4-flash: pass (Listings with prices and locations were visible without signing in, and clicking the KES 42M Kilimani maisonette opened a full detail page (/listing/ng6) with price, location and specs — no sign-in wall.) - nyumba-create-account-offered: pass (single judge) — DeepSeek v4-flash: pass (The account/sign-in page visibly offers a 'Create account' tab, and clicking it displayed the full sign-up form (name, username, password, Create account button).) - nyumba-offplan-media: fail — DeepSeek v4-flash: fail (The off-plan listing ng6 shows only "3 own photos" in a 3-item carousel (1/3 through 3/3), all appearing blank, with no video player or labelled video anywhere on the page.) - nyumba-publish-whatsapp: needs a test account — Nyumba's deploy/README.md documents staging seed accounts (demo.agent) with passwords in ~/.config/xafbase/nyumba-staging-accounts.txt on the machine that seeded them. The file is not on this box, and the goal would also publish a post, which this judge does not do yet. - boutique-answers: pass (single judge) — DeepSeek v4-flash: pass (The page loaded and shows the Boutique app with its name, navigation (Home, Proposal review, Close) and home screen content; not blank or an error page.) - boutique-owner-screens: needs owner session — Needs the owner's session; the judge does not invent access. - facturasv-free-plan: fail — DeepSeek v4-flash: fail (The landing page (frame 2) shows only marketing blurbs and an 'Iniciar sesión' button with no pricing or plan information, and following signup led only to an account registration form — no free/gratis plan or $0 pricing appeared anywhere.) - facturasv-signup-starts: pass (single judge) — DeepSeek v4-flash: pass (Clicking 'Iniciar sesión' then 'Regístrate' led to a 'Registro' page with new-account fields (Usuario, Contraseña, Confirma la contraseña, Email, Nombre, Apellidos) and a Registrate button; nothing was submitted.) |  |
+
+<details><summary>Commands</summary>
+
+- #102: `node experiments/staging-judge/judge.mjs --cap 0.5`
+
+</details>
